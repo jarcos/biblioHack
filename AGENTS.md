@@ -189,6 +189,20 @@ easy to break:
   command. So with a migration: bump the constant in the same commit, and
   rebuild the crawler right after the deploy.
 
+- **Index DDL on a table the crawler writes runs CONCURRENTLY, in an
+  autocommit block.** On 2026-12-12 migration `0025` (CREATE INDEX, then DROP
+  INDEX, in Alembic's single transaction) died on deploy with `deadlock
+  detected`: the CREATE held a ShareLock on `bibliographic_records`, the DROP
+  wanted AccessExclusiveLock, and a crawler transaction that had read the table
+  was waiting to write. The transaction rolled back cleanly (schema still on
+  `0024`), but the API had already been restarted on the new code: harmless
+  only because that code didn't need the new schema. The embedding backfill
+  writes that table all day, so a plain CREATE/DROP INDEX there is a deadlock
+  waiting for a deploy. Use `op.get_context().autocommit_block()` with
+  `CREATE/DROP INDEX CONCURRENTLY`, and rebuild an index an interrupted build
+  left INVALID (`0025` shows how; `test_migration_0025_live_writers.py`
+  reproduces the interleaving).
+
 - **Alert rules live in this repo, Prometheus lives on the NAS.**
   `infra/monitoring/prometheus/bibliohack-alerts.yml` is deployed by hand (the
   monitoring stack is not CD): `make monitoring-check`, copy it into
