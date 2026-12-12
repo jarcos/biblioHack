@@ -15,13 +15,16 @@ from fastapi import Depends, HTTPException, Request, status
 
 from bibliohack.catalog.application.ports import (
     Embedder,  # noqa: TC001 (FastAPI dep introspection)
+    FacetCubeSource,  # noqa: TC001 (FastAPI dep introspection)
     QueryRewriter,  # noqa: TC001 (FastAPI dep introspection)
 )
 from bibliohack.catalog.infrastructure.embeddings.factory import build_embedder
+from bibliohack.catalog.infrastructure.facet_cube_cache import CachedFacetCube
 from bibliohack.catalog.infrastructure.llm.openrouter_query_rewriter import (
     NullQueryRewriter,
     OpenRouterQueryRewriter,
 )
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
 from bibliohack.shared.infrastructure.db import (
     make_engine,
     make_session_factory,
@@ -71,6 +74,31 @@ async def get_session(
     _, factory = _engine_factory_pair(settings)
     async with factory() as session:
         yield session
+
+
+# How old the cached catalogue facet cube may get before a read triggers a
+# background rebuild. The mirror grows by a few thousand records a day, so ten
+# minutes of drift in a 1.7M-record count is invisible.
+_CATALOGUE_FACETS_TTL_SECONDS = 600.0
+
+
+@lru_cache(maxsize=1)
+def _catalogue_facets_for_url(database_url: str) -> FacetCubeSource:
+    _, factory = _engine_factory_pair_for_url(database_url)
+    return CachedFacetCube(
+        PostgresFacetCubeSource(factory), ttl_seconds=_CATALOGUE_FACETS_TTL_SECONDS
+    )
+
+
+def get_catalogue_facets(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> FacetCubeSource:
+    """FastAPI dependency: the whole-catalogue facet cube, cached per process.
+
+    One instance per database URL (like the engine), so every request shares
+    the cube and its background refresh.
+    """
+    return _catalogue_facets_for_url(settings.database_url)
 
 
 async def get_tx_session(

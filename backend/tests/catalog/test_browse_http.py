@@ -17,7 +17,8 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
@@ -26,16 +27,18 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+from bibliohack.catalog.domain.facet_cube import FacetCell, FacetCube
 from bibliohack.catalog.infrastructure.absysnet.parser import ParsedCopy, ParsedRecord
 from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import (
     PostgresCatalogIngestRepository,
 )
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
 from bibliohack.holdings.infrastructure.postgres.branch_repository import PostgresBranchRepository
 from bibliohack.identity.domain.user import Email, PasswordHash, User, UserId
 from bibliohack.identity.infrastructure.postgres.models import UserModel
 from bibliohack.identity.interfaces.http.dependencies import get_optional_user
 from bibliohack.interfaces.http.app import create_app
-from bibliohack.interfaces.http.dependencies import get_session
+from bibliohack.interfaces.http.dependencies import get_catalogue_facets, get_session
 
 pytestmark = pytest.mark.integration
 
@@ -219,6 +222,7 @@ async def client(seeded: str) -> AsyncIterator[AsyncClient]:
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
@@ -285,7 +289,7 @@ async def test_browse_default_orders_by_relevance(client: AsyncClient, seeded: s
 async def test_browse_filters_compose(client: AsyncClient) -> None:
     r = await client.get(
         "/catalog/browse",
-        params={"genre": "narrative", "language": "spa", "year_from": 1980},
+        params={"genre": "narrative", "language": "spa", "year_from": 1980, "year_to": 1990},
     )
     assert r.status_code == 200
     body = r.json()
@@ -364,6 +368,111 @@ async def test_browse_available_at_primary_and_primary_scoped_filter(
     assert titns == {1, 3, 4, 6}
 
 
+class _FixedCatalogueFacets:
+    """A catalogue cube that disagrees with the seeded rows on purpose, so a
+    response shows whether its counts came from the cube or from the table."""
+
+    def __init__(self) -> None:
+        self.loads = 0
+
+    async def load(self) -> FacetCube:
+        self.loads += 1
+        return FacetCube(
+            [
+                FacetCell("narrative", "spa", "adult", "fiction", 700),
+                FacetCell("poetry", "spa", "adult", "fiction", 200),
+                FacetCell("narrative", "eng", "adult", "fiction", 100),
+            ]
+        )
+
+
+@pytest_asyncio.fixture
+async def cube_client(seeded: str) -> AsyncIterator[tuple[AsyncClient, _FixedCatalogueFacets]]:
+    app = create_app()
+    engine = create_async_engine(seeded, future=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    facets = _FixedCatalogueFacets()
+
+    async def _override_get_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: facets
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac, facets
+    app.dependency_overrides.clear()
+    await engine.dispose()
+
+
+async def _browse_counting_aggregates(
+    client: AsyncClient, params: dict[str, str]
+) -> tuple[dict[str, object], int]:
+    """GET /catalog/browse and count the aggregate queries run over the catalogue."""
+    aggregates: list[str] = []
+
+    def _grab(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        if "count(" in statement and "FROM bibliographic_records" in statement:
+            aggregates.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await client.get("/catalog/browse", params=params)
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert r.status_code == 200, r.text
+    return r.json(), len(aggregates)
+
+
+async def test_unscoped_browse_counts_from_the_catalogue_cube(
+    cube_client: tuple[AsyncClient, _FixedCatalogueFacets],
+) -> None:
+    """Launch blocker 2026-11-26: the front-door /browse took 13-15 s.
+
+    Each view ran five scans of the 1.7M-row catalogue (a total plus one per
+    facet). With only facet values picked, total and facets now come from the
+    catalogue's facet cube, and the request runs no aggregate over the table.
+    """
+    client, facets = cube_client
+    body, aggregates = await _browse_counting_aggregates(client, {"genre": "narrative"})
+
+    assert aggregates == 0
+    assert facets.loads == 1
+    assert body["total"] == 800
+    genre = {f["value"]: f["count"] for f in body["facets"]["genre"]}  # type: ignore[index]
+    assert genre == {"narrative": 800, "poetry": 200}
+    language = {f["value"]: f["count"] for f in body["facets"]["language"]}  # type: ignore[index]
+    assert language == {"spa": 700, "eng": 100}
+    # The page itself is still read live from the table.
+    assert {item["titn"] for item in body["items"]} == {1, 2}  # type: ignore[index]
+
+
+async def test_scoped_browse_counts_live_in_a_single_pass(
+    cube_client: tuple[AsyncClient, _FixedCatalogueFacets],
+) -> None:
+    """An author, year, library or availability filter narrows the set the
+    counts are taken over, which the catalogue cube can't answer: the request
+    builds a cube for that set in one aggregate query, not five."""
+    client, facets = cube_client
+    body, aggregates = await _browse_counting_aggregates(
+        client, {"author": "García Márquez, Gabriel", "genre": "poetry"}
+    )
+
+    assert aggregates == 1
+    assert facets.loads == 0
+    assert body["total"] == 0
+    genre = {f["value"]: f["count"] for f in body["facets"]["genre"]}  # type: ignore[index]
+    assert genre == {"narrative": 2}
+
+
 async def test_browse_rejects_unknown_genre(client: AsyncClient) -> None:
     r = await client.get("/catalog/browse", params={"genre": "telenovela"})
     assert r.status_code == 422
@@ -421,6 +530,7 @@ async def authed_client(seeded: str) -> AsyncIterator[AsyncClient]:
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     app.dependency_overrides[get_optional_user] = lambda: stub
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:

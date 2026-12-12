@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 from bibliohack.catalog.application.dto import RewrittenQuery
+from bibliohack.catalog.domain.literary_profile import SearchScope
 from bibliohack.catalog.domain.titn import Titn
 from bibliohack.catalog.infrastructure.absysnet.parser import ParsedCopy, ParsedRecord
 from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import (
@@ -37,8 +38,10 @@ from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import
 from bibliohack.catalog.infrastructure.postgres.catalog_read_repository import (
     PostgresCatalogReadRepository,
 )
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
 from bibliohack.interfaces.http.app import create_app
 from bibliohack.interfaces.http.dependencies import (
+    get_catalogue_facets,
     get_embedder,
     get_query_rewriter,
     get_session,
@@ -180,6 +183,7 @@ async def client(applied_db: str, seeded_session: AsyncSession) -> AsyncIterator
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
@@ -351,6 +355,7 @@ async def rewrite_client(
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     app.dependency_overrides[get_query_rewriter] = lambda: _StubRewriter(
         {
             "lo último de García Márquez": RewrittenQuery(
@@ -475,6 +480,7 @@ async def semantic_client(applied_db: str, embedded: None) -> AsyncIterator[Asyn
             yield session
 
     app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     app.dependency_overrides[get_embedder] = lambda: _FakeEmbedder(_vec(1.0, 0.0, 0.0))
 
     transport = ASGITransport(app=app)
@@ -621,6 +627,134 @@ async def test_similar_fills_the_strip_when_scope_hides_the_nearest(
             items = await PostgresCatalogReadRepository(session).similar_to(Titn(1), limit=1)
 
             assert [item.titn for item in items] == [3]
+            await session.rollback()
+    finally:
+        await engine.dispose()
+
+
+async def _capture_knn_statements(
+    semantic_client: AsyncClient, path: str, params: dict[str, str]
+) -> list[tuple[str, tuple[object, ...]]]:
+    """Run `path` and return every SQL statement that measures `<=>` distance."""
+    captured: list[tuple[str, tuple[object, ...]]] = []
+
+    def _grab(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        parameters: tuple[object, ...],
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        if "<=>" in statement:
+            captured.append((statement, parameters))
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await semantic_client.get(path, params=params)
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert r.status_code == 200, r.text
+    assert r.json()["mode"] == "semantic"
+    return captured
+
+
+async def test_semantic_knn_is_served_by_the_hnsw_index(
+    applied_db: str, semantic_client: AsyncClient
+) -> None:
+    """Launch blocker 2026-11-26: `mode=semantic` took 15.3 s in production.
+
+    It ordered by (distance, relevance, titn), which pgvector can't serve from
+    the HNSW index — the same shape d32753f fixed for «más como este» — so
+    every search sorted the whole embedded catalogue. Every statement that
+    ranks by distance must now walk the index.
+    """
+    statements = await _capture_knn_statements(
+        semantic_client, "/catalog/search", {"q": "novela de amor", "mode": "semantic"}
+    )
+    assert statements
+    for statement, parameters in statements:
+        plan = await _plan_without_seqscan(applied_db, statement, parameters)
+        assert "ix_bibrec_embedding_hnsw" in plan, plan
+
+
+async def test_semantic_total_is_the_neighbour_pool_not_the_embedded_catalogue(
+    applied_db: str, embedded: None
+) -> None:
+    """`total` used to count every embedded record in scope — a full scan that
+    grew with the backfill, to report "1.2M results" for a nearest-neighbour
+    query. Like hybrid search, it is now the size of the candidate pool the
+    KNN pages through."""
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            repo = PostgresCatalogReadRepository(session, knn_pool=2)
+            vector = [1.0] + [0.0] * (_DIM - 1)
+
+            first = await repo.semantic_search(query_vector=vector, scope=SearchScope.ALL)
+            past_the_pool = await repo.semantic_search(
+                query_vector=vector, scope=SearchScope.ALL, offset=2
+            )
+
+            assert first.total == 2
+            assert [item.titn for item in first.items] == [1, 2]
+            assert past_the_pool.items == ()
+    finally:
+        await engine.dispose()
+
+
+async def test_semantic_fills_the_page_when_scope_hides_the_nearest(
+    applied_db: str, embedded: None
+) -> None:
+    """With the index walk, scope filters apply after `hnsw.ef_search`
+    candidates are collected. Here the walk is as narrow as it gets
+    (ef_search = 1) and the nearest record is a children's book: the iterative
+    scan must keep walking to the next one."""
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            await session.execute(
+                text("UPDATE bibliographic_records SET audience = 'children' WHERE titn = 1")
+            )
+            for guc in ("enable_seqscan", "enable_sort", "enable_incremental_sort"):
+                await session.execute(text(f"SET LOCAL {guc} = off"))
+            await session.execute(text("SET LOCAL hnsw.ef_search = 1"))
+
+            page = await PostgresCatalogReadRepository(session).semantic_search(
+                query_vector=[1.0] + [0.0] * (_DIM - 1), limit=1
+            )
+
+            assert [item.titn for item in page.items] == [2]
+            await session.rollback()
+    finally:
+        await engine.dispose()
+
+
+async def test_semantic_breaks_distance_ties_by_relevance(applied_db: str, embedded: None) -> None:
+    """D16: cosine distance drives the order and relevance only breaks ties —
+    which still holds once the ranking moved to an outer query."""
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            # Record 3 lands exactly on record 2 (same distance), with a higher score.
+            await session.execute(
+                text(
+                    "UPDATE bibliographic_records SET embedding = CAST(:v AS vector) WHERE titn = 3"
+                ),
+                {"v": _vec(0.8, 0.6, 0.0)},
+            )
+            await session.execute(
+                text(
+                    "UPDATE record_relevance SET score = 0.9 WHERE record_id = "
+                    "(SELECT id FROM bibliographic_records WHERE titn = 3)"
+                )
+            )
+
+            page = await PostgresCatalogReadRepository(session).semantic_search(
+                query_vector=[1.0] + [0.0] * (_DIM - 1), scope=SearchScope.ALL
+            )
+
+            assert [item.titn for item in page.items] == [1, 3, 2]
             await session.rollback()
     finally:
         await engine.dispose()
