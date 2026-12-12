@@ -28,18 +28,28 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
-from bibliohack.catalog.domain.facet_cube import FacetCell, FacetCube
+from bibliohack.catalog.domain.facet_cube import CubeScope, FacetCell, FacetCube
 from bibliohack.catalog.infrastructure.absysnet.parser import ParsedCopy, ParsedRecord
 from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import (
     PostgresCatalogIngestRepository,
 )
-from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
+from bibliohack.catalog.infrastructure.postgres.catalog_read_repository import (
+    PostgresCatalogReadRepository,
+)
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import (
+    PostgresFacetCubeSource,
+    PostgresScopedFacetCubes,
+)
 from bibliohack.holdings.infrastructure.postgres.branch_repository import PostgresBranchRepository
 from bibliohack.identity.domain.user import Email, PasswordHash, User, UserId
 from bibliohack.identity.infrastructure.postgres.models import UserModel
 from bibliohack.identity.interfaces.http.dependencies import get_optional_user
 from bibliohack.interfaces.http.app import create_app
-from bibliohack.interfaces.http.dependencies import get_catalogue_facets, get_session
+from bibliohack.interfaces.http.dependencies import (
+    get_catalogue_facets,
+    get_scoped_facets,
+    get_session,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -227,6 +237,7 @@ async def client(seeded: str) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
@@ -390,12 +401,24 @@ class _FixedCatalogueFacets:
         )
 
 
+class _FixedScopedFacets:
+    """Scoped cubes that disagree with the seeded rows, recording what they're asked."""
+
+    def __init__(self) -> None:
+        self.scopes: list[CubeScope] = []
+
+    async def load(self, scope: CubeScope) -> FacetCube:
+        self.scopes.append(scope)
+        return FacetCube([FacetCell("narrative", "spa", "adult", "fiction", 321)])
+
+
 @pytest_asyncio.fixture
 async def cube_client(seeded: str) -> AsyncIterator[tuple[AsyncClient, _FixedCatalogueFacets]]:
     app = create_app()
     engine = create_async_engine(seeded, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     facets = _FixedCatalogueFacets()
+    scoped = _FixedScopedFacets()
 
     async def _override_get_session() -> AsyncIterator[AsyncSession]:
         async with factory() as session:
@@ -403,8 +426,10 @@ async def cube_client(seeded: str) -> AsyncIterator[tuple[AsyncClient, _FixedCat
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: facets
+    app.dependency_overrides[get_scoped_facets] = lambda: scoped
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        ac.scoped = scoped  # type: ignore[attr-defined]
         yield ac, facets
     app.dependency_overrides.clear()
     await engine.dispose()
@@ -462,9 +487,9 @@ async def test_unscoped_browse_counts_from_the_catalogue_cube(
 async def test_scoped_browse_counts_live_in_a_single_pass(
     cube_client: tuple[AsyncClient, _FixedCatalogueFacets],
 ) -> None:
-    """An author, year, library or availability filter narrows the set the
-    counts are taken over, which the catalogue cube can't answer: the request
-    builds a cube for that set in one aggregate query, not five."""
+    """An author or year filter narrows the set the counts are taken over to
+    something too varied to cache: the request builds a cube for that set in
+    one aggregate query, not five."""
     client, facets = cube_client
     body, aggregates = await _browse_counting_aggregates(
         client, {"author": "García Márquez, Gabriel", "genre": "poetry"}
@@ -475,6 +500,70 @@ async def test_scoped_browse_counts_live_in_a_single_pass(
     assert body["total"] == 0
     genre = {f["value"]: f["count"] for f in body["facets"]["genre"]}  # type: ignore[index]
     assert genre == {"narrative": 2}
+
+
+async def test_available_browse_counts_from_the_scoped_cube(
+    cube_client: tuple[AsyncClient, _FixedCatalogueFacets],
+) -> None:
+    """Launch blocker 2026-12-12: «solo disponibles» counted for ~5 min (every
+    copy's latest snapshot, live). Its cube is now cached per scope, so the
+    request runs no aggregate; an anonymous reader's scope is the network."""
+    client, facets = cube_client
+    body, aggregates = await _browse_counting_aggregates(
+        client, {"available": "true", "genre": "narrative"}
+    )
+    assert aggregates == 0
+    assert facets.loads == 0
+    assert client.scoped.scopes == [CubeScope(available_only=True)]  # type: ignore[attr-defined]
+    assert body["total"] == 321
+    # The page is still read live: record 2's only copy is loaned.
+    assert {item["titn"] for item in body["items"]} == {1}  # type: ignore[index]
+
+
+async def test_narrowed_available_browse_counts_live(
+    cube_client: tuple[AsyncClient, _FixedCatalogueFacets],
+) -> None:
+    client, _ = cube_client
+    body, aggregates = await _browse_counting_aggregates(
+        client, {"available": "true", "year_from": "1980"}
+    )
+    assert aggregates == 1
+    assert client.scoped.scopes == []  # type: ignore[attr-defined]
+    assert body["total"] == 1  # 5 (1987); 2 (1985) is loaned
+
+
+def _counts(body: dict[str, object]) -> tuple[object, object]:
+    return body["total"], body["facets"]
+
+
+@pytest.mark.parametrize("params", [{"available": "true"}, {"library_scope": "full"}])
+async def test_a_scoped_cube_counts_what_a_live_count_does(
+    client: AsyncClient, params: dict[str, str]
+) -> None:
+    """The scoped cube is a shortcut, not a different answer: `year_from=0`
+    keeps every seeded record but forces the live count to compare with.
+    Network-wide «disponible» is computed as the catalogue minus the records
+    with no copy on the shelf, so this pins that subtraction."""
+    cached, _ = await _browse_counting_aggregates(client, params)
+    live, aggregates = await _browse_counting_aggregates(client, {**params, "year_from": "0"})
+    assert aggregates == 1
+    assert _counts(cached) == _counts(live)
+    assert cached["total"] == (5 if params.get("available") else 6)
+
+
+async def test_a_readers_library_cube_counts_what_a_live_count_does(
+    authed_client: AsyncClient,
+) -> None:
+    """Signed in, the default scope is the reader's libraries and «disponible»
+    means "at my library" (HU01): both are part of the cached scope."""
+    for params in ({}, {"available": "true"}):
+        cached, _ = await _browse_counting_aggregates(authed_client, params)
+        live, aggregates = await _browse_counting_aggregates(
+            authed_client, {**params, "year_from": "0"}
+        )
+        assert aggregates == 1
+        assert _counts(cached) == _counts(live)
+    assert cached["total"] == 4  # 2 and 5 are loaned at HU01
 
 
 def _is_page_query(statement: str) -> bool:
@@ -578,6 +667,10 @@ async def test_latest_availability_is_probed_per_copy(
     plan = await _browse_plan(client, seeded, params, picks)
     assert _PER_COPY_PROBE.search(plan), plan
     assert "Unique" not in plan, plan
+    # Since 0026 the step is a primary-key lookup in the read model; the
+    # 11.8M-row hypertable stays out of the request path.
+    assert "copy_latest_status" in plan, plan
+    assert "availability_snapshots" not in plan, plan
 
 
 async def test_browse_rejects_unknown_genre(client: AsyncClient) -> None:
@@ -638,6 +731,7 @@ async def authed_client(seeded: str) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
     app.dependency_overrides[get_optional_user] = lambda: stub
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
@@ -650,3 +744,53 @@ async def authed_client(seeded: str) -> AsyncIterator[AsyncClient]:
         await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_uuid})
         await s.commit()
     await engine.dispose()
+
+
+async def test_a_record_with_no_active_copy_is_not_available(
+    client: AsyncClient, seeded: str
+) -> None:
+    """The other way to be off the shelf: every copy withdrawn (`is_active`
+    false), with no snapshot to say so. The network-wide cube must leave it
+    out just as the live count does."""
+    engine = create_async_engine(seeded, future=True)
+    record_id, copy_id = uuid4(), uuid4()
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO bibliographic_records (id, titn, title, source_url, "
+                    "source_hash, pub_year) VALUES (:r, 77, 'Retirado', 'https://e.test', "
+                    ":h, 2001)"
+                ),
+                {"r": record_id, "h": b"\x07" * 32},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO copies (id, record_id, branch_code, barcode, is_active) "
+                    "VALUES (:c, :r, 'HU01', 'BC77', false)"
+                ),
+                {"c": copy_id, "r": record_id},
+            )
+        cached, _ = await _browse_counting_aggregates(client, {"available": "true"})
+        live, _ = await _browse_counting_aggregates(client, {"available": "true", "year_from": "0"})
+        assert _counts(cached) == _counts(live)
+        assert cached["total"] == 5
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM copies WHERE id = :c"), {"c": copy_id})
+            await conn.execute(
+                text("DELETE FROM bibliographic_records WHERE id = :r"), {"r": record_id}
+            )
+        await engine.dispose()
+
+
+async def test_without_cached_cubes_the_repository_counts_live(seeded: str) -> None:
+    """Cubes are an optimisation the caller injects: a bare repository (the CLI,
+    tests) gives the same answer by counting."""
+    engine = create_async_engine(seeded, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            page = await PostgresCatalogReadRepository(session).browse(available_only=True)
+        assert page.total == 5
+    finally:
+        await engine.dispose()

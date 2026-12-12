@@ -17,14 +17,21 @@ from bibliohack.catalog.application.ports import (
     Embedder,  # noqa: TC001 (FastAPI dep introspection)
     FacetCubeSource,  # noqa: TC001 (FastAPI dep introspection)
     QueryRewriter,  # noqa: TC001 (FastAPI dep introspection)
+    ScopedFacetCubes,  # noqa: TC001 (FastAPI dep introspection)
 )
 from bibliohack.catalog.infrastructure.embeddings.factory import build_embedder
-from bibliohack.catalog.infrastructure.facet_cube_cache import CachedFacetCube
+from bibliohack.catalog.infrastructure.facet_cube_cache import (
+    CachedFacetCube,
+    CachedScopedFacetCubes,
+)
 from bibliohack.catalog.infrastructure.llm.openrouter_query_rewriter import (
     NullQueryRewriter,
     OpenRouterQueryRewriter,
 )
-from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import (
+    PostgresFacetCubeSource,
+    PostgresScopedFacetCubeSource,
+)
 from bibliohack.shared.infrastructure.db import (
     make_engine,
     make_session_factory,
@@ -52,7 +59,7 @@ def _engine_factory_pair_for_url(
     _database_url: str,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     settings = get_settings()
-    engine = make_engine(settings)
+    engine = make_engine(settings, statement_timeout_seconds=settings.api_statement_timeout_seconds)
     return engine, make_session_factory(engine)
 
 
@@ -99,6 +106,30 @@ def get_catalogue_facets(
     the cube and its background refresh.
     """
     return _catalogue_facets_for_url(settings.database_url)
+
+
+# Scoped cubes (a reader's libraries, «solo disponibles») cost tens of seconds
+# to count and availability is re-crawled over hours, so they live longer than
+# the catalogue cube. One per scope, the most recently read few kept.
+_SCOPED_FACETS_TTL_SECONDS = 1800.0
+_SCOPED_FACETS_MAX = 64
+
+
+@lru_cache(maxsize=1)
+def _scoped_facets_for_url(database_url: str) -> ScopedFacetCubes:
+    _, factory = _engine_factory_pair_for_url(database_url)
+    return CachedScopedFacetCubes(
+        lambda scope: PostgresScopedFacetCubeSource(factory, scope),
+        ttl_seconds=_SCOPED_FACETS_TTL_SECONDS,
+        max_keys=_SCOPED_FACETS_MAX,
+    )
+
+
+def get_scoped_facets(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ScopedFacetCubes:
+    """FastAPI dependency: the per-scope facet cubes, cached per process."""
+    return _scoped_facets_for_url(settings.database_url)
 
 
 async def get_tx_session(

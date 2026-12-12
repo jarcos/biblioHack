@@ -32,13 +32,17 @@ from bibliohack.catalog.infrastructure.absysnet.parser import ParsedCopy, Parsed
 from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import (
     PostgresCatalogIngestRepository,
 )
-from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import (
+    PostgresFacetCubeSource,
+    PostgresScopedFacetCubes,
+)
 from bibliohack.identity.domain.user import Email, PasswordHash, User
 from bibliohack.identity.infrastructure.postgres.user_repository import PostgresUserRepository
 from bibliohack.identity.interfaces.http.dependencies import get_optional_user
 from bibliohack.interfaces.http.app import create_app
 from bibliohack.interfaces.http.dependencies import (
     get_catalogue_facets,
+    get_scoped_facets,
     get_session,
     get_tx_session,
 )
@@ -150,6 +154,7 @@ async def client(applied_db: str) -> AsyncIterator[tuple[AsyncClient, object, ob
     app.dependency_overrides[get_session] = _override_session
     app.dependency_overrides[get_tx_session] = _override_tx_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac, reader, app

@@ -38,12 +38,16 @@ from bibliohack.catalog.infrastructure.postgres.catalog_ingest_repository import
 from bibliohack.catalog.infrastructure.postgres.catalog_read_repository import (
     PostgresCatalogReadRepository,
 )
-from bibliohack.catalog.infrastructure.postgres.facet_cube_source import PostgresFacetCubeSource
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import (
+    PostgresFacetCubeSource,
+    PostgresScopedFacetCubes,
+)
 from bibliohack.interfaces.http.app import create_app
 from bibliohack.interfaces.http.dependencies import (
     get_catalogue_facets,
     get_embedder,
     get_query_rewriter,
+    get_scoped_facets,
     get_session,
 )
 
@@ -184,6 +188,7 @@ async def client(applied_db: str, seeded_session: AsyncSession) -> AsyncIterator
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
@@ -356,6 +361,7 @@ async def rewrite_client(
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
     app.dependency_overrides[get_query_rewriter] = lambda: _StubRewriter(
         {
             "lo último de García Márquez": RewrittenQuery(
@@ -481,6 +487,7 @@ async def semantic_client(applied_db: str, embedded: None) -> AsyncIterator[Asyn
 
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
+    app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
     app.dependency_overrides[get_embedder] = lambda: _FakeEmbedder(_vec(1.0, 0.0, 0.0))
 
     transport = ASGITransport(app=app)

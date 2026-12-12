@@ -39,13 +39,24 @@ class Base(DeclarativeBase):
     """
 
 
-def make_engine(settings: Settings) -> AsyncEngine:
-    """Create an `AsyncEngine` from settings. Call once per process."""
+def make_engine(
+    settings: Settings, *, statement_timeout_seconds: float | None = None
+) -> AsyncEngine:
+    """Create an `AsyncEngine` from settings. Call once per process.
+
+    `statement_timeout_seconds` caps every statement on the engine's
+    connections: Postgres cancels it and the driver raises. `None` = no cap.
+    """
+    connect_args: dict[str, object] = {}
+    if statement_timeout_seconds is not None:
+        millis = max(1, round(statement_timeout_seconds * 1000))
+        connect_args["server_settings"] = {"statement_timeout": str(millis)}
     return create_async_engine(
         settings.database_url,
         echo=settings.app_env == "development" and False,  # set True to see SQL
         pool_pre_ping=True,
         future=True,
+        connect_args=connect_args,
     )
 
 

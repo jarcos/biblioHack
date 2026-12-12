@@ -13,6 +13,7 @@ import pytest
 
 from bibliohack.catalog.domain.facet_cube import (
     FACET_DIMENSIONS,
+    CubeScope,
     FacetCell,
     FacetCube,
     FacetSelection,
@@ -116,3 +117,55 @@ def test_a_cell_cannot_hold_a_negative_count() -> None:
 def test_selection_knows_whether_it_selects_anything() -> None:
     assert FacetSelection().is_empty
     assert not FacetSelection(audience="adult").is_empty
+
+
+# «Solo disponibles» over the whole catalogue: ~35k of 1.7M records have no
+# copy on the shelf, so the available cube is the catalogue's minus theirs.
+def test_minus_takes_another_cubes_records_away_cell_by_cell() -> None:
+    unavailable = FacetCube(
+        [
+            _cell("narrative", "spa", "adult", "fiction", 4),
+            _cell("drama", None, None, None, 5),
+        ]
+    )
+    available = _CUBE.minus(unavailable)
+    assert available.total(FacetSelection()) == 91
+    assert available.total(FacetSelection(genre="narrative", language="spa")) == 51
+    # A combination emptied out disappears from the facets.
+    assert FacetValueCount("drama", 5) not in available.counts("genre", FacetSelection())
+    assert all(v.value != "drama" for v in available.counts("genre", FacetSelection()))
+
+
+def test_minus_rejects_taking_more_records_than_a_cell_holds() -> None:
+    with pytest.raises(ValueError, match="cannot remove"):
+        _CUBE.minus(FacetCube([_cell("drama", None, None, None, 6)]))
+
+
+def test_minus_rejects_a_combination_the_cube_does_not_hold() -> None:
+    with pytest.raises(ValueError, match="cannot remove"):
+        _CUBE.minus(FacetCube([_cell("essay", "fra", None, None, 1)]))
+
+
+# The record sets whose cubes are worth caching: the reader's libraries and/or
+# what is on the shelf now. Author and year filters stay out — counted live.
+def test_an_empty_scope_is_the_whole_catalogue() -> None:
+    assert CubeScope().is_whole_catalogue
+    assert not CubeScope(available_only=True).is_whole_catalogue
+    assert not CubeScope(library_branch_codes=frozenset({"HU01"})).is_whole_catalogue
+
+
+def test_scopes_are_keys_regardless_of_library_order() -> None:
+    a = CubeScope.of(library_branch_codes=["HU01", "SE01"], available_only=True)
+    b = CubeScope.of(library_branch_codes=["SE01", "HU01"], available_only=True)
+    assert a == b
+    assert hash(a) == hash(b)
+
+
+def test_a_branch_for_availability_only_makes_sense_with_available_only() -> None:
+    with pytest.raises(ValueError, match="available_at"):
+        CubeScope(available_at="HU01")
+
+
+def test_an_empty_library_list_is_not_the_whole_catalogue() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        CubeScope.of(library_branch_codes=[])

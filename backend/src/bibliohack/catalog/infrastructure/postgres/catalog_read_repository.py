@@ -27,7 +27,7 @@ from bibliohack.catalog.application.dto import (
     FacetCount,
     SearchPage,
 )
-from bibliohack.catalog.domain.facet_cube import FACET_DIMENSIONS, FacetSelection
+from bibliohack.catalog.domain.facet_cube import FACET_DIMENSIONS, CubeScope, FacetSelection
 from bibliohack.catalog.domain.literary_profile import (
     SearchScope,
     default_scope_audiences,
@@ -40,6 +40,11 @@ from bibliohack.catalog.infrastructure.postgres.models import (
     IsbnModel,
     RecordRelevanceModel,
 )
+from bibliohack.catalog.infrastructure.postgres.scope_sql import (
+    conditions_for,
+    copy_is_optimistically_available,
+    held_in,
+)
 from bibliohack.covers.infrastructure.postgres.models import CoverModel
 from bibliohack.holdings.infrastructure.postgres.models import BranchModel, CopyModel
 
@@ -49,7 +54,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
 
-    from bibliohack.catalog.application.ports import FacetCubeSource
+    from bibliohack.catalog.application.ports import FacetCubeSource, ScopedFacetCubes
     from bibliohack.catalog.domain.facet_cube import FacetCube
     from bibliohack.catalog.domain.titn import Titn
 
@@ -68,15 +73,6 @@ _COVER_URL = "/catalog/covers/{}.webp"
 # literal here to avoid importing the covers domain enum into this read model).
 _COVER_RESOLVED = "resolved"
 
-# A copy is "optimistically available" (D-G) unless its latest snapshot says it
-# is out of circulation: loaned, reserved, or otherwise unavailable. Unknown and
-# never-observed copies count as available — partial crawl coverage shouldn't
-# make every card look empty. NOT IN this set ⇒ available.
-_BLOCKING_STATUSES = (
-    AvailabilityStatus.LOANED.value,
-    AvailabilityStatus.RESERVED.value,
-    AvailabilityStatus.UNAVAILABLE.value,
-)
 
 _SelectT = TypeVar("_SelectT", bound=Select)  # type: ignore[type-arg]
 
@@ -90,12 +86,16 @@ class PostgresCatalogReadRepository:
         *,
         primary_branch_code: str | None = None,
         catalogue_facets: FacetCubeSource | None = None,
+        scoped_facets: ScopedFacetCubes | None = None,
         knn_pool: int = _KNN_POOL,
     ) -> None:
         self._session = session
         # The whole catalogue's facet cube (cached by the caller). Without it,
         # even an unfiltered browse builds its cube live.
         self._catalogue_facets = catalogue_facets
+        # The cubes of the reader's libraries and of what is on the shelf now
+        # (cached by the caller). Without them those browses count live.
+        self._scoped_facets = scoped_facets
         # How many nearest neighbours semantic search ranks and pages through.
         self._knn_pool = knn_pool
         # The signed-in reader's primary branch (their first followed branch),
@@ -325,15 +325,20 @@ class PostgresCatalogReadRepository:
             genre=genre, language=language, audience=audience, literary_form=literary_form
         )
         # Filters the cube has no dimension for. They narrow the set every count
-        # is taken over, so no facet excludes them.
-        scope = self._browse_scope(
-            author=author,
-            year_from=year_from,
-            year_to=year_to,
-            available_only=available_only,
+        # is taken over, so no facet excludes them. The reader's libraries and
+        # «solo disponibles» form a `CubeScope`, whose cube can be cached;
+        # author and year narrow live.
+        scope = CubeScope.of(
             library_branch_codes=library_branch_codes,
+            available_only=available_only,
+            # D-I: with a primary branch «disponible» means "at MY library";
+            # anon/no-follow keeps the network-wide meaning.
+            available_at=self._primary_branch_code if available_only else None,
         )
-        base_q = select(BibliographicRecordModel).where(*scope, *_selected(selection))
+        narrowing = self._narrowing(author=author, year_from=year_from, year_to=year_to)
+        base_q = select(BibliographicRecordModel).where(
+            *narrowing, *conditions_for(scope), *_selected(selection)
+        )
 
         order: tuple[ColumnElement[Any], ...]
         page_q = base_q
@@ -361,7 +366,7 @@ class PostgresCatalogReadRepository:
         rows = (await self._session.execute(page_stmt)).scalars().all()
         items = await self._summarize(rows)
 
-        cube = await self._facet_cube(scope)
+        cube = await self._facet_cube(scope, narrowing)
         return BrowsePage(
             items=items,
             total=cube.total(selection),
@@ -375,25 +380,29 @@ class PostgresCatalogReadRepository:
             },
         )
 
-    async def _facet_cube(self, scope: Sequence[ColumnElement[bool]]) -> FacetCube:
+    async def _facet_cube(
+        self, scope: CubeScope, narrowing: Sequence[ColumnElement[bool]]
+    ) -> FacetCube:
         """The cube the browse counts come from.
 
-        Unscoped, it is the whole catalogue's, which the injected source keeps
-        cached: the front-door /browse runs no aggregate at all. Scoped, it is
-        built for that set in one GROUP BY — one pass instead of five.
+        Without author/year narrowing it is a cached one: the whole catalogue's
+        for the front-door /browse, which then runs no aggregate at all, or the
+        scope's (the reader's libraries, what is on the shelf now). Narrowed, it
+        is built for that set in one GROUP BY.
         """
-        if not scope and self._catalogue_facets is not None:
-            return await self._catalogue_facets.load()
-        return await load_facet_cube(self._session, scope)
+        if not narrowing:
+            if scope.is_whole_catalogue and self._catalogue_facets is not None:
+                return await self._catalogue_facets.load()
+            if not scope.is_whole_catalogue and self._scoped_facets is not None:
+                return await self._scoped_facets.load(scope)
+        return await load_facet_cube(self._session, [*narrowing, *conditions_for(scope)])
 
-    def _browse_scope(
+    def _narrowing(
         self,
         *,
         author: str | None,
         year_from: int | None,
         year_to: int | None,
-        available_only: bool,
-        library_branch_codes: list[str] | None,
     ) -> list[ColumnElement[bool]]:
         conditions: list[ColumnElement[bool]] = []
         if author is not None:
@@ -410,30 +419,7 @@ class PostgresCatalogReadRepository:
             conditions.append(BibliographicRecordModel.pub_year >= year_from)
         if year_to is not None:
             conditions.append(BibliographicRecordModel.pub_year <= year_to)
-        # Library scope (L3) — a hard pre-filter, not a facet.
-        library = _library_scope_condition(library_branch_codes)
-        if library is not None:
-            conditions.append(library)
-        if available_only:
-            conditions.append(self._available_condition())
         return conditions
-
-    def _available_condition(self) -> ColumnElement[bool]:
-        """ "Solo disponibles ahora" (D-I): optimistic availability.
-
-        When the reader has a primary branch it means "available at MY
-        library"; anon/no-follow keeps the network-wide meaning. Server-side
-        EXISTS so pagination stays exact (distance/radius never enter here;
-        that's client-side).
-        """
-        avail_exists = select(CopyModel.id).where(
-            CopyModel.record_id == BibliographicRecordModel.id,
-            CopyModel.is_active.is_(True),
-            _copy_is_optimistically_available(),
-        )
-        if self._primary_branch_code is not None:
-            avail_exists = avail_exists.where(CopyModel.branch_code == self._primary_branch_code)
-        return avail_exists.exists()
 
     async def authors(
         self, *, query: str | None = None, limit: int = 30
@@ -667,7 +653,7 @@ class PostgresCatalogReadRepository:
         avail_stmt = select(CopyModel.record_id, CopyModel.branch_code).where(
             CopyModel.record_id.in_(ids),
             CopyModel.is_active.is_(True),
-            _copy_is_optimistically_available(),
+            copy_is_optimistically_available(),
         )
         available_count_by_id: dict[object, int] = {}
         available_branches_by_id: dict[object, set[str]] = {}
@@ -717,43 +703,13 @@ def _join_relevance[S: Select[Any]](stmt: S) -> S:
     )
 
 
-def _copy_is_optimistically_available() -> ColumnElement[bool]:
-    """D-G: the (correlated) copy counts as available unless its LATEST snapshot says
-    loaned/reserved/unavailable; a never-observed copy is "unknown" → available.
-
-    The latest snapshot is one backward step down the `(copy_id, observed_at)`
-    primary key, taken per copy by a correlated `LIMIT 1`. Never phrase it as
-    `DISTINCT ON (copy_id)` over a subquery: the planner may (and in prod did)
-    build that from a scan of the whole 1.6 GB hypertable to keep a page's
-    worth of rows — 2.4 s of every browse.
-    """
-    latest_status = (
-        select(AvailabilitySnapshotModel.status)
-        .where(AvailabilitySnapshotModel.copy_id == CopyModel.id)
-        .order_by(AvailabilitySnapshotModel.observed_at.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    return func.coalesce(latest_status, AvailabilityStatus.UNKNOWN.value).notin_(_BLOCKING_STATUSES)
-
-
 def _library_scope_condition(branch_codes: list[str] | None) -> ColumnElement[bool] | None:
-    """Records with at least one *active* copy in one of `branch_codes`.
+    """Records held in one of `branch_codes`; ``None`` is the full catalogue.
 
-    ``None`` is the full catalogue (no condition). An empty list would match
-    nothing, so callers pass ``None`` (not ``[]``) for "no scope".
+    An empty list would match nothing, so callers pass ``None`` (not ``[]``)
+    for "no scope".
     """
-    if branch_codes is None:
-        return None
-    return (
-        select(CopyModel.id)
-        .where(
-            CopyModel.record_id == BibliographicRecordModel.id,
-            CopyModel.is_active.is_(True),
-            CopyModel.branch_code.in_(branch_codes),
-        )
-        .exists()
-    )
+    return None if branch_codes is None else held_in(branch_codes)
 
 
 def _selected(selection: FacetSelection) -> list[ColumnElement[bool]]:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from typing import TYPE_CHECKING
 
 import structlog
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bibliohack.catalog.application.ports import FacetCubeSource
-    from bibliohack.catalog.domain.facet_cube import FacetCube
+    from bibliohack.catalog.domain.facet_cube import CubeScope, FacetCube
 
 
 class CachedFacetCube:
@@ -84,3 +85,42 @@ class CachedFacetCube:
     def _keep(self, cube: FacetCube) -> None:
         self._cube = cube
         self._loaded_at = self._clock()
+
+
+class CachedScopedFacetCubes:
+    """`ScopedFacetCubes` as one `CachedFacetCube` per `CubeScope`, built on first read.
+
+    Readers concentrate on a few libraries, so at most `max_keys` cubes are
+    kept; the least recently read one is dropped first and rebuilt if it is
+    asked for again.
+    """
+
+    def __init__(
+        self,
+        source_for: Callable[[CubeScope], FacetCubeSource],
+        *,
+        ttl_seconds: float,
+        max_keys: int,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if max_keys < 1:
+            msg = f"max_keys must be at least 1, got {max_keys}"
+            raise ValueError(msg)
+        self._source_for = source_for
+        self._ttl = ttl_seconds
+        self._max_keys = max_keys
+        self._clock = clock
+        self._cubes: OrderedDict[CubeScope, CachedFacetCube] = OrderedDict()
+
+    async def load(self, scope: CubeScope) -> FacetCube:
+        cached = self._cubes.get(scope)
+        if cached is None:
+            cached = CachedFacetCube(
+                self._source_for(scope), ttl_seconds=self._ttl, clock=self._clock
+            )
+            self._cubes[scope] = cached
+            while len(self._cubes) > self._max_keys:
+                self._cubes.popitem(last=False)
+        else:
+            self._cubes.move_to_end(scope)
+        return await cached.load()

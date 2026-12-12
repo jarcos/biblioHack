@@ -20,6 +20,7 @@ from bibliohack.covers.interfaces.http.router import router as covers_router
 from bibliohack.holdings.interfaces.http import branches_router
 from bibliohack.identity.interfaces.http.account_router import router as account_router
 from bibliohack.identity.interfaces.http.router import router as auth_router
+from bibliohack.interfaces.http.errors import register_error_handlers
 from bibliohack.interfaces.http.routers import health
 from bibliohack.reading_history.interfaces.http.router import router as shelf_router
 from bibliohack.recommendations.interfaces.http.router import router as recommendations_router
@@ -66,6 +67,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    register_error_handlers(app)
 
     app.include_router(health.router)
     app.include_router(auth_router)

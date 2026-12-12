@@ -22,7 +22,7 @@ if TYPE_CHECKING:
         CanonMatchVia,
         CanonSeedWork,
     )
-    from bibliohack.catalog.domain.facet_cube import FacetCube
+    from bibliohack.catalog.domain.facet_cube import CubeScope, FacetCube
     from bibliohack.catalog.domain.titn import Titn
 
 
@@ -167,6 +167,17 @@ class FacetCubeSource(Protocol):
     """
 
     async def load(self) -> FacetCube: ...
+
+
+class ScopedFacetCubes(Protocol):
+    """Supplies the facet cube of a `CubeScope`: the reader's libraries and/or
+    what is on the shelf now («solo disponibles»).
+
+    Counting either from scratch touches millions of copies (tens of seconds),
+    so implementations may serve stale cubes.
+    """
+
+    async def load(self, scope: CubeScope) -> FacetCube: ...
 
 
 # ───────────────────────────────────────────────────────────────

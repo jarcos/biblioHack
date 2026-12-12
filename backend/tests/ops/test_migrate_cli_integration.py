@@ -22,6 +22,7 @@ from bibliohack.ops.application.ports import SchemaMigrator
 from bibliohack.ops.domain.migration_plan import PendingMigration
 from bibliohack.ops.infrastructure.alembic_migrator import AlembicMigrator
 from bibliohack.ops.interfaces.cli import ops_app
+from bibliohack.shared.infrastructure.schema_revision import EXPECTED_SCHEMA_REVISION
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -81,7 +82,8 @@ def test_blocking_then_online_phase(dsn: str) -> None:
 
     online = runner.invoke(ops_app, ["migrate", "--phase", "online", "--config", _ALEMBIC_INI])
     assert online.exit_code == 0, online.output
-    assert _revision(dsn) == "20261212_0025"
+    # The online phase runs to head, blocking revisions after the online one included.
+    assert _revision(dsn) == EXPECTED_SCHEMA_REVISION
 
     again = runner.invoke(ops_app, ["migrate", "--phase", "online", "--config", _ALEMBIC_INI])
     assert again.exit_code == 0, again.output
