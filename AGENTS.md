@@ -187,7 +187,10 @@ easy to break:
   (`shared/infrastructure/schema_revision.py`, a test keeps it on the Alembic
   head), and the `BiblioEsquemaDesincronizado` alert mails the rebuild
   command. So with a migration: bump the constant in the same commit, and
-  rebuild the crawler right after the deploy.
+  rebuild the crawler right after the deploy. Never add `--remove-orphans`
+  to that rebuild: `docker-compose.crawler.yml` shares the project with the
+  main stack, so compose lists every other container (api, db, frontend…) as
+  an "orphan" in its warning. With the flag, it would delete them all.
 
 - **Index DDL on a table the crawler writes runs CONCURRENTLY, in an
   autocommit block.** On 2026-12-12 migration `0025` (CREATE INDEX, then DROP
