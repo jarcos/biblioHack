@@ -426,28 +426,10 @@ class PostgresCatalogReadRepository:
         EXISTS so pagination stays exact (distance/radius never enter here;
         that's client-side).
         """
-        latest = (
-            select(
-                AvailabilitySnapshotModel.copy_id.label("copy_id"),
-                AvailabilitySnapshotModel.status.label("status"),
-            )
-            .distinct(AvailabilitySnapshotModel.copy_id)
-            .order_by(
-                AvailabilitySnapshotModel.copy_id,
-                AvailabilitySnapshotModel.observed_at.desc(),
-            )
-            .subquery()
-        )
-        avail_exists = (
-            select(CopyModel.id)
-            .outerjoin(latest, latest.c.copy_id == CopyModel.id)
-            .where(
-                CopyModel.record_id == BibliographicRecordModel.id,
-                CopyModel.is_active.is_(True),
-                func.coalesce(latest.c.status, AvailabilityStatus.UNKNOWN.value).notin_(
-                    _BLOCKING_STATUSES
-                ),
-            )
+        avail_exists = select(CopyModel.id).where(
+            CopyModel.record_id == BibliographicRecordModel.id,
+            CopyModel.is_active.is_(True),
+            _copy_is_optimistically_available(),
         )
         if self._primary_branch_code is not None:
             avail_exists = avail_exists.where(CopyModel.branch_code == self._primary_branch_code)
@@ -679,36 +661,13 @@ class PostgresCatalogReadRepository:
             rid: int(n) for rid, n in (await self._session.execute(counts_stmt)).all()
         }
 
-        # Optimistically-available copies per record (D-G): take each copy's
-        # latest snapshot (DISTINCT ON), then keep copies whose latest status is
-        # NOT loaned/reserved/unavailable. A LEFT JOIN keeps never-observed
-        # copies (NULL status), which COALESCE folds into "unknown" → available.
-        # We pull (record_id, branch_code) per available copy so one pass yields
-        # both the copy count and the distinct available-branch set.
-        record_copy_ids = select(CopyModel.id).where(CopyModel.record_id.in_(ids))
-        latest_status = (
-            select(
-                AvailabilitySnapshotModel.copy_id.label("copy_id"),
-                AvailabilitySnapshotModel.status.label("status"),
-            )
-            .where(AvailabilitySnapshotModel.copy_id.in_(record_copy_ids))
-            .distinct(AvailabilitySnapshotModel.copy_id)
-            .order_by(
-                AvailabilitySnapshotModel.copy_id,
-                AvailabilitySnapshotModel.observed_at.desc(),
-            )
-            .subquery()
-        )
-        avail_stmt = (
-            select(CopyModel.record_id, CopyModel.branch_code)
-            .outerjoin(latest_status, latest_status.c.copy_id == CopyModel.id)
-            .where(
-                CopyModel.record_id.in_(ids),
-                CopyModel.is_active.is_(True),
-                func.coalesce(latest_status.c.status, AvailabilityStatus.UNKNOWN.value).notin_(
-                    _BLOCKING_STATUSES
-                ),
-            )
+        # Optimistically-available copies per record (D-G). We pull
+        # (record_id, branch_code) per available copy so one pass yields both
+        # the copy count and the distinct available-branch set.
+        avail_stmt = select(CopyModel.record_id, CopyModel.branch_code).where(
+            CopyModel.record_id.in_(ids),
+            CopyModel.is_active.is_(True),
+            _copy_is_optimistically_available(),
         )
         available_count_by_id: dict[object, int] = {}
         available_branches_by_id: dict[object, set[str]] = {}
@@ -756,6 +715,26 @@ def _join_relevance[S: Select[Any]](stmt: S) -> S:
         RecordRelevanceModel,
         RecordRelevanceModel.record_id == BibliographicRecordModel.id,
     )
+
+
+def _copy_is_optimistically_available() -> ColumnElement[bool]:
+    """D-G: the (correlated) copy counts as available unless its LATEST snapshot says
+    loaned/reserved/unavailable; a never-observed copy is "unknown" → available.
+
+    The latest snapshot is one backward step down the `(copy_id, observed_at)`
+    primary key, taken per copy by a correlated `LIMIT 1`. Never phrase it as
+    `DISTINCT ON (copy_id)` over a subquery: the planner may (and in prod did)
+    build that from a scan of the whole 1.6 GB hypertable to keep a page's
+    worth of rows — 2.4 s of every browse.
+    """
+    latest_status = (
+        select(AvailabilitySnapshotModel.status)
+        .where(AvailabilitySnapshotModel.copy_id == CopyModel.id)
+        .order_by(AvailabilitySnapshotModel.observed_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest_status, AvailabilityStatus.UNKNOWN.value).notin_(_BLOCKING_STATUSES)
 
 
 def _library_scope_condition(branch_codes: list[str] | None) -> ColumnElement[bool] | None:
