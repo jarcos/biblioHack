@@ -62,3 +62,12 @@ class SchemaMigrator(Protocol):
     def upgrade(self, target: str) -> None:
         """Apply every pending migration up to and including `target`."""
         ...
+
+
+@runtime_checkable
+class RelationPrewarmer(Protocol):
+    """Reads a table or index into memory ahead of the requests that need it."""
+
+    async def prewarm(self, relation: str) -> int:
+        """Blocks read. Raises LookupError when `relation` doesn't exist."""
+        ...

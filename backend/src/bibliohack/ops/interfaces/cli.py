@@ -3,6 +3,7 @@
 bibliohack ops check-schema                         # exit 3 on schema drift
 bibliohack ops health-metrics --out /textfile/bibliohack.prom
 bibliohack ops migrate --phase blocking|online      # the deploy's two migration phases
+bibliohack ops prewarm                              # read the hot indexes into memory
 """
 
 from __future__ import annotations
@@ -15,10 +16,12 @@ import typer
 
 from bibliohack.ops.application.use_cases.apply_migrations import ApplyMigrations
 from bibliohack.ops.application.use_cases.check_schema_revision import CheckSchemaRevision
+from bibliohack.ops.application.use_cases.prewarm_hot_indexes import PrewarmHotIndexes
 from bibliohack.ops.application.use_cases.publish_health_metrics import PublishHealthMetrics
 from bibliohack.ops.domain.migration_plan import MigrationPhase  # noqa: TC001 (typer reads it)
 from bibliohack.ops.infrastructure.alembic_migrator import AlembicMigrator
 from bibliohack.ops.infrastructure.postgres_health_reader import PostgresHealthReader
+from bibliohack.ops.infrastructure.postgres_prewarmer import PostgresPrewarmer
 from bibliohack.ops.infrastructure.textfile import TextfileMetricsFile
 from bibliohack.shared.infrastructure import transactional_session
 from bibliohack.shared.infrastructure.schema_revision import EXPECTED_SCHEMA_REVISION
@@ -26,6 +29,7 @@ from bibliohack.shared.infrastructure.settings import get_settings
 
 if TYPE_CHECKING:
     from bibliohack.ops.application.use_cases.check_schema_revision import SchemaCheck
+    from bibliohack.ops.application.use_cases.prewarm_hot_indexes import PrewarmReport
     from bibliohack.ops.domain.health import CrawlerHealth
 
 # Distinct from 1 (a job's own failure) so run-job.sh can tell "refused" apart.
@@ -92,3 +96,21 @@ def migrate(
     """
     migrator = AlembicMigrator(config_path=config, database_url=get_settings().database_url_sync)
     typer.echo(ApplyMigrations(migrator).execute(phase).message)
+
+
+@ops_app.command("prewarm")
+def prewarm() -> None:
+    """Read the indexes requests can't afford to miss (the vector index) into memory.
+
+    The deploy runs it after the migrations; exit 1 if any of them failed.
+    """
+    report = asyncio.run(_prewarm())
+    if not report.ok:
+        typer.echo(typer.style(report.message, fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1)
+    typer.echo(report.message)
+
+
+async def _prewarm() -> PrewarmReport:
+    async with transactional_session() as session:
+        return await PrewarmHotIndexes(PostgresPrewarmer(session)).execute()

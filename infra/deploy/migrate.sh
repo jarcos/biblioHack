@@ -22,6 +22,12 @@ ONLINE=bibliohack-migrate-online
 
 $DC exec -T api bibliohack ops migrate --phase blocking
 
+# Read the vector index back into the OS page cache: a backfill can push it
+# out, and then every new semantic search reads ~20k blocks from disk (5-50 s
+# after migration 0026). A failure only costs speed, so it doesn't fail the
+# deploy.
+$DC exec -T api bibliohack ops prewarm || echo "prewarm failed; semantic search is slow until the cache warms"
+
 if [ "$($DOCKER inspect -f '{{.State.Running}}' "$ONLINE" 2>/dev/null || echo false)" = "true" ]; then
   echo "online migrations from an earlier deploy are still running in $ONLINE; left alone."
   echo "anything newer waits for the next deploy (docker logs -f $ONLINE)"

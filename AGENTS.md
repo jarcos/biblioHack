@@ -222,6 +222,18 @@ easy to break:
   cap with `SET LOCAL statement_timeout` inside its transaction. Crawler
   sessions have no cap.
 
+- **Postgres memory is set on the command line, not in `postgresql.conf`.**
+  `docker-compose.prod.yml` passes `shared_buffers=2GB`, `pg_prewarm` in
+  `shared_preload_libraries` and `pg_prewarm.autoprewarm=on` with `-c`, which
+  beats the `postgresql.conf` that lives in the data volume. When you add a
+  preloaded library, keep `timescaledb` first in that list: without it the
+  hypertables don't open. The HNSW index (4.8 GB) doesn't fit in
+  shared_buffers, so it lives in the OS cache, and a big backfill evicts it.
+  Then each new semantic search reads ~20k blocks from disk (5-50 s on
+  2026-12-12). `migrate.sh` runs `bibliohack ops prewarm` after the
+  migrations to read it back. Run it by hand after any heavy job:
+  `docker exec bibliohack-api bibliohack ops prewarm`.
+
 - **Alert rules live in this repo, Prometheus lives on the NAS.**
   `infra/monitoring/prometheus/bibliohack-alerts.yml` is deployed by hand (the
   monitoring stack is not CD): `make monitoring-check`, copy it into

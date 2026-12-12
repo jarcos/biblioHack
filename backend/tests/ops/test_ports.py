@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from bibliohack.ops.application.ports import HealthReader, MetricsFile, SchemaRevisionReader
+from bibliohack.ops.application.ports import (
+    HealthReader,
+    MetricsFile,
+    RelationPrewarmer,
+    SchemaRevisionReader,
+)
 from bibliohack.ops.infrastructure.postgres_health_reader import PostgresHealthReader
+from bibliohack.ops.infrastructure.postgres_prewarmer import PostgresPrewarmer
 from bibliohack.ops.infrastructure.textfile import TextfileMetricsFile
 
 if TYPE_CHECKING:
@@ -23,3 +29,7 @@ def test_the_postgres_reader_serves_both_reader_ports() -> None:
 
 def test_the_textfile_is_a_metrics_file(tmp_path: Path) -> None:
     assert isinstance(TextfileMetricsFile(tmp_path / "bibliohack.prom"), MetricsFile)
+
+
+def test_the_postgres_prewarmer_is_a_relation_prewarmer() -> None:
+    assert isinstance(PostgresPrewarmer(cast("AsyncSession", object())), RelationPrewarmer)
