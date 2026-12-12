@@ -50,6 +50,44 @@ class FacetSelection:
 
 
 @dataclass(frozen=True, slots=True)
+class CubeScope:
+    """A set of records whose cube is worth keeping: the reader's libraries
+    and/or what is on the shelf now («solo disponibles»).
+
+    Author and year filters are not part of it; they narrow to sets too varied
+    to cache, and are counted live. `available_at` is the reader's library when
+    «disponible» means "at my library"; `None` means anywhere in the network.
+    """
+
+    library_branch_codes: frozenset[str] | None = None
+    available_only: bool = False
+    available_at: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.available_at is not None and not self.available_only:
+            msg = "available_at only applies with available_only"
+            raise ValueError(msg)
+        if self.library_branch_codes is not None and not self.library_branch_codes:
+            msg = "an empty library list matches nothing; use None for the whole catalogue"
+            raise ValueError(msg)
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        library_branch_codes: Iterable[str] | None = None,
+        available_only: bool = False,
+        available_at: str | None = None,
+    ) -> CubeScope:
+        codes = None if library_branch_codes is None else frozenset(library_branch_codes)
+        return cls(codes, available_only, available_at)
+
+    @property
+    def is_whole_catalogue(self) -> bool:
+        return self.library_branch_codes is None and not self.available_only
+
+
+@dataclass(frozen=True, slots=True)
 class FacetCell:
     """One combination of facet values and how many records carry it."""
 
@@ -104,3 +142,29 @@ class FacetCube:
             by_value[value] = by_value.get(value, 0) + cell.records
         ranked = sorted(by_value.items(), key=lambda item: (-item[1], item[0]))
         return tuple(FacetValueCount(value=v, records=n) for v, n in ranked[:top])
+
+    def minus(self, other: FacetCube) -> FacetCube:
+        """This cube with `other`'s records taken out, combination by combination.
+
+        For a subset that is cheap to count from its complement: the records
+        available now are the catalogue minus the few with no copy on the
+        shelf. `other` must be a sub-cube of this one (counted over the same
+        snapshot of the data); a combination it empties disappears.
+        """
+        remaining = {_combination(cell): cell.records for cell in self._cells}
+        for cell in other._cells:
+            key = _combination(cell)
+            held = remaining.get(key, 0)
+            if cell.records > held:
+                msg = f"cannot remove {cell.records} records from {key}, which holds {held}"
+                raise ValueError(msg)
+            remaining[key] = held - cell.records
+        return FacetCube(
+            FacetCell(genre=g, language=lang, audience=a, literary_form=f, records=n)
+            for (g, lang, a, f), n in remaining.items()
+            if n > 0
+        )
+
+
+def _combination(cell: FacetCell) -> tuple[str | None, str | None, str | None, str | None]:
+    return (cell.genre, cell.language, cell.audience, cell.literary_form)

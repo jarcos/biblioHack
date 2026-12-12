@@ -211,6 +211,17 @@ easy to break:
   revision is marked `ONLINE = True` and left to the detached online phase
   (`docker logs -f bibliohack-migrate-online`).
 
+- **Never derive a copy's latest status from `availability_snapshots` in a
+  request.** It is an 11.8M-row hypertable; `DISTINCT ON` over it, or a probe
+  per copy across the catalogue, costs from seconds to minutes. Read
+  `copy_latest_status` (one row per copy, kept by a trigger since `0026`),
+  and for counts over many copies use the cached scoped cubes
+  (`CachedScopedFacetCubes`). API sessions carry `statement_timeout`
+  (`API_STATEMENT_TIMEOUT_SECONDS`, 30 s) and a cancelled statement answers
+  503. A query that legitimately runs longer (a cube refresh) raises its own
+  cap with `SET LOCAL statement_timeout` inside its transaction. Crawler
+  sessions have no cap.
+
 - **Alert rules live in this repo, Prometheus lives on the NAS.**
   `infra/monitoring/prometheus/bibliohack-alerts.yml` is deployed by hand (the
   monitoring stack is not CD): `make monitoring-check`, copy it into

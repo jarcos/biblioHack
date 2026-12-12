@@ -21,6 +21,7 @@ from bibliohack.catalog.application.ports import (
     Embedder,  # noqa: TC001 (FastAPI dep introspection)
     FacetCubeSource,  # noqa: TC001 (FastAPI dep introspection)
     QueryRewriter,  # noqa: TC001 (FastAPI dep introspection)
+    ScopedFacetCubes,  # noqa: TC001 (FastAPI dep introspection)
 )
 from bibliohack.catalog.application.use_cases.hybrid_search import HybridSearch
 from bibliohack.catalog.application.use_cases.rewrite_aware_search import RewriteAwareSearch
@@ -52,6 +53,7 @@ from bibliohack.interfaces.http.dependencies import (
     get_catalogue_facets,
     get_embedder,
     get_query_rewriter,
+    get_scoped_facets,
     get_session,
 )
 
@@ -260,6 +262,7 @@ async def browse_catalog(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User | None, Depends(get_optional_user)],
     catalogue_facets: Annotated[FacetCubeSource, Depends(get_catalogue_facets)],
+    scoped_facets: Annotated[ScopedFacetCubes, Depends(get_scoped_facets)],
     author: Annotated[
         str | None, Query(description="Exact contributor name, as returned by /catalog/authors.")
     ] = None,
@@ -295,7 +298,10 @@ async def browse_catalog(
     """
     primary_branch = await _resolve_primary_branch(session, user)
     repo = PostgresCatalogReadRepository(
-        session, primary_branch_code=primary_branch, catalogue_facets=catalogue_facets
+        session,
+        primary_branch_code=primary_branch,
+        catalogue_facets=catalogue_facets,
+        scoped_facets=scoped_facets,
     )
     library_codes = await _resolve_library_codes(session, user, library_scope)
     page = await repo.browse(

@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # ───── Database ─────
     database_url: str = "postgresql+asyncpg://bibliohack:bibliohack@localhost:5432/bibliohack"
     database_url_sync: str = "postgresql+psycopg://bibliohack:bibliohack@localhost:5432/bibliohack"
+    # Per-statement cap on the API's sessions (never the crawler's, whose
+    # backfills run long on purpose). A request the proxy has given up on must
+    # not leave a full scan running in Postgres.
+    api_statement_timeout_seconds: float = Field(default=30.0, gt=0)
 
     # ───── Redis ─────
     redis_url: str = "redis://localhost:6379/0"
