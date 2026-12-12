@@ -8,6 +8,7 @@ so genre derivation runs exactly as it does on the crawler.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -23,7 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -181,6 +182,7 @@ async def seeded(applied_db: str) -> AsyncIterator[str]:
     # Seed snapshots to exercise optimistic availability (D-G):
     #   r1 HU01+SE01 available · r2 HU01 loaned · r5 HU01 loaned, SE01 available
     #   r3/r4/r6 HU01 left unobserved (no snapshot → optimistically available).
+    # Older observations say the opposite, so only the LATEST one may count.
     async with factory() as s:
         rows = (
             await s.execute(
@@ -198,14 +200,16 @@ async def seeded(applied_db: str) -> AsyncIterator[str]:
             (copy_id[(5, "HU01")], "loaned"),
             (copy_id[(5, "SE01")], "available"),
         ]
+        stale = {"available": "loaned", "loaned": "available"}
         for cid, st in snapshots:
-            await s.execute(
-                text(
-                    "INSERT INTO availability_snapshots (copy_id, observed_at, status) "
-                    "VALUES (:c, now(), :s)"
-                ),
-                {"c": cid, "s": st},
-            )
+            for observed_at, status in (("now() - interval '2 days'", stale[st]), ("now()", st)):
+                await s.execute(
+                    text(
+                        "INSERT INTO availability_snapshots (copy_id, observed_at, status) "
+                        f"VALUES (:c, {observed_at}, :s)"
+                    ),
+                    {"c": cid, "s": status},
+                )
         await s.commit()
     yield applied_db
     await engine.dispose()
@@ -473,11 +477,25 @@ async def test_scoped_browse_counts_live_in_a_single_pass(
     assert genre == {"narrative": 2}
 
 
-async def _page_plan(client: AsyncClient, seeded: str, sort: str) -> str:
-    """EXPLAIN the page query of a browse sorted by `sort`, with seq scans and
-    sorts priced out — six rows would be seq-scanned and sorted whatever the
-    indexes. The question is whether the order *can* come from an index."""
-    pages: list[tuple[str, object]] = []
+def _is_page_query(statement: str) -> bool:
+    return "ORDER BY bibliographic_records." in statement and "LIMIT" in statement
+
+
+def _is_page_availability_query(statement: str) -> bool:
+    return statement.startswith("SELECT copies.record_id, copies.branch_code")
+
+
+async def _browse_plan(
+    client: AsyncClient,
+    seeded: str,
+    params: dict[str, str],
+    picks: Callable[[str], bool],
+) -> str:
+    """EXPLAIN the one statement of a browse that `picks` selects, with seq
+    scans and sorts priced out — six rows would be seq-scanned and sorted
+    whatever the indexes. The question is what the plan *can* read from an
+    index, not what is cheapest on a toy table."""
+    picked: list[tuple[str, object]] = []
 
     def _grab(
         _conn: object,
@@ -487,17 +505,17 @@ async def _page_plan(client: AsyncClient, seeded: str, sort: str) -> str:
         _context: object,
         _executemany: bool,
     ) -> None:
-        if "ORDER BY bibliographic_records." in statement and "LIMIT" in statement:
-            pages.append((statement, parameters))
+        if picks(statement):
+            picked.append((statement, parameters))
 
     event.listen(Engine, "before_cursor_execute", _grab)
     try:
-        r = await client.get("/catalog/browse", params={"sort": sort})
+        r = await client.get("/catalog/browse", params=params)
     finally:
         event.remove(Engine, "before_cursor_execute", _grab)
     assert r.status_code == 200, r.text
-    assert len(pages) == 1, pages
-    statement, parameters = pages[0]
+    assert len(picked) == 1, picked
+    statement, parameters = picked[0]
 
     engine = create_async_engine(seeded, future=True)
     try:
@@ -524,9 +542,42 @@ async def test_sorted_browse_reads_its_order_from_an_index(
     still read and sorted the whole 1.7M-row catalogue for 24 rows — no index
     on `title`. Newest had the same problem: `ix_bibliographic_records_pub_year`
     can't produce `pub_year DESC NULLS LAST, titn DESC`."""
-    plan = await _page_plan(client, seeded, sort)
+    plan = await _browse_plan(client, seeded, {"sort": sort}, _is_page_query)
     assert index in plan, plan
     assert " Sort " not in f" {plan} ", plan
+
+
+# A per-copy probe of the snapshot hypertable: "latest observation of THIS copy".
+_PER_COPY_PROBE = re.compile(r"Index Cond: \(copy_id = copies(_\d+)?\.id\)")
+
+
+@pytest.mark.parametrize(
+    ("params", "picks"),
+    [
+        ({}, _is_page_availability_query),
+        ({"available": "true", "sort": "title"}, _is_page_query),
+    ],
+    ids=["page-availability", "available-only-filter"],
+)
+async def test_latest_availability_is_probed_per_copy(
+    client: AsyncClient,
+    seeded: str,
+    params: dict[str, str],
+    picks: Callable[[str], bool],
+) -> None:
+    """Launch blocker 2026-12-12: with the counts cached, browse still spent
+    2.4 s of its ~3 s on one statement — "which copies of these 24 records are
+    available". Its `DISTINCT ON (copy_id)` subquery read all 1.6 GB of
+    `availability_snapshots` (11.8M rows) to keep 1,564. The latest status
+    of a copy is one backward step down `(copy_id, observed_at)`; the plan
+    must take that step per copy, never derive it from the whole table.
+
+    Seq scans are priced out, so even the old shape *can* probe per copy here;
+    what gives it away is the `Unique` that de-duplicates snapshots — and the
+    planner is free to feed that Unique from a full scan, as it did in prod."""
+    plan = await _browse_plan(client, seeded, params, picks)
+    assert _PER_COPY_PROBE.search(plan), plan
+    assert "Unique" not in plan, plan
 
 
 async def test_browse_rejects_unknown_genre(client: AsyncClient) -> None:
