@@ -27,11 +27,13 @@ from bibliohack.catalog.application.dto import (
     FacetCount,
     SearchPage,
 )
+from bibliohack.catalog.domain.facet_cube import FACET_DIMENSIONS, FacetSelection
 from bibliohack.catalog.domain.literary_profile import (
     SearchScope,
     default_scope_audiences,
     default_scope_forms,
 )
+from bibliohack.catalog.infrastructure.postgres.facet_cube_source import load_facet_cube
 from bibliohack.catalog.infrastructure.postgres.models import (
     BibliographicRecordModel,
     ContributorModel,
@@ -47,11 +49,17 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
 
+    from bibliohack.catalog.application.ports import FacetCubeSource
+    from bibliohack.catalog.domain.facet_cube import FacetCube
     from bibliohack.catalog.domain.titn import Titn
 
 # Hard upper bound on `limit` so a pathological caller can't request a
 # million rows in one go.
 _MAX_SEARCH_LIMIT = 100
+
+# Nearest neighbours a semantic search ranks and pages through: ten pages of
+# 20, and twice the most any caller asks for in one page (hybrid takes 50).
+_KNN_POOL = 200
 
 # Served, content-addressed cover URL (under /catalog so it rides the existing
 # tunnel route to the api). Immutable, so it's safe to cache hard at the edge.
@@ -76,8 +84,20 @@ _SelectT = TypeVar("_SelectT", bound=Select)  # type: ignore[type-arg]
 class PostgresCatalogReadRepository:
     """Concrete `CatalogReadRepository` backed by SQLAlchemy."""
 
-    def __init__(self, session: AsyncSession, *, primary_branch_code: str | None = None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        primary_branch_code: str | None = None,
+        catalogue_facets: FacetCubeSource | None = None,
+        knn_pool: int = _KNN_POOL,
+    ) -> None:
         self._session = session
+        # The whole catalogue's facet cube (cached by the caller). Without it,
+        # even an unfiltered browse builds its cube live.
+        self._catalogue_facets = catalogue_facets
+        # How many nearest neighbours semantic search ranks and pages through.
+        self._knn_pool = knn_pool
         # The signed-in reader's primary branch (their first followed branch),
         # resolved by the router independently of `library_scope`. Drives
         # `available_at_primary` on summaries and the "available at my library"
@@ -301,77 +321,19 @@ class PostgresCatalogReadRepository:
         capped_limit = max(1, min(limit, _MAX_SEARCH_LIMIT))
         capped_offset = max(0, offset)
 
-        filters = {
-            "author": author,
-            "language": language,
-            "genre": genre,
-            "audience": audience,
-            "literary_form": literary_form,
-        }
-
-        def filtered(exclude: str | None = None) -> Select:  # type: ignore[type-arg]
-            stmt = select(BibliographicRecordModel)
-            if filters["author"] is not None and exclude != "author":
-                stmt = stmt.where(
-                    select(ContributorModel.record_id)
-                    .where(
-                        ContributorModel.record_id == BibliographicRecordModel.id,
-                        ContributorModel.role == "author",
-                        ContributorModel.name == filters["author"],
-                    )
-                    .exists()
-                )
-            for column_name in ("language", "genre", "audience", "literary_form"):
-                value = filters[column_name]
-                if value is not None and exclude != column_name:
-                    stmt = stmt.where(getattr(BibliographicRecordModel, column_name) == value)
-            if year_from is not None:
-                stmt = stmt.where(BibliographicRecordModel.pub_year >= year_from)
-            if year_to is not None:
-                stmt = stmt.where(BibliographicRecordModel.pub_year <= year_to)
-            # Library scope (L3) — a hard pre-filter, not a facet, so it applies
-            # to every dimension's counts too (no `exclude` carve-out).
-            stmt = self._apply_library_scope(stmt, library_branch_codes)
-            if available_only:
-                # "Solo disponibles ahora" (D-I): redefined to optimistic
-                # availability, and — when the reader has a primary branch —
-                # scoped to "available at MY library". Anon/no-follow keeps the
-                # network-wide meaning. Server-side EXISTS so pagination stays
-                # exact (distance/radius never enter here; that's client-side).
-                latest = (
-                    select(
-                        AvailabilitySnapshotModel.copy_id.label("copy_id"),
-                        AvailabilitySnapshotModel.status.label("status"),
-                    )
-                    .distinct(AvailabilitySnapshotModel.copy_id)
-                    .order_by(
-                        AvailabilitySnapshotModel.copy_id,
-                        AvailabilitySnapshotModel.observed_at.desc(),
-                    )
-                    .subquery()
-                )
-                avail_exists = (
-                    select(CopyModel.id)
-                    .outerjoin(latest, latest.c.copy_id == CopyModel.id)
-                    .where(
-                        CopyModel.record_id == BibliographicRecordModel.id,
-                        CopyModel.is_active.is_(True),
-                        func.coalesce(latest.c.status, AvailabilityStatus.UNKNOWN.value).notin_(
-                            _BLOCKING_STATUSES
-                        ),
-                    )
-                )
-                if self._primary_branch_code is not None:
-                    avail_exists = avail_exists.where(
-                        CopyModel.branch_code == self._primary_branch_code
-                    )
-                stmt = stmt.where(avail_exists.exists())
-            return stmt
-
-        base_q = filtered()
-        total = (
-            await self._session.execute(select(func.count()).select_from(base_q.subquery()))
-        ).scalar_one()
+        selection = FacetSelection(
+            genre=genre, language=language, audience=audience, literary_form=literary_form
+        )
+        # Filters the cube has no dimension for. They narrow the set every count
+        # is taken over, so no facet excludes them.
+        scope = self._browse_scope(
+            author=author,
+            year_from=year_from,
+            year_to=year_to,
+            available_only=available_only,
+            library_branch_codes=library_branch_codes,
+        )
+        base_q = select(BibliographicRecordModel).where(*scope, *_selected(selection))
 
         order: tuple[ColumnElement[Any], ...]
         page_q = base_q
@@ -399,34 +361,97 @@ class PostgresCatalogReadRepository:
         rows = (await self._session.execute(page_stmt)).scalars().all()
         items = await self._summarize(rows)
 
-        facets: dict[str, tuple[FacetCount, ...]] = {}
-        for dim in ("genre", "language", "audience", "literary_form"):
-            column = getattr(BibliographicRecordModel, dim)
-            eligible_ids = (
-                filtered(exclude=dim).with_only_columns(BibliographicRecordModel.id).subquery()
-            )
-            facet_stmt = (
-                select(column, func.count())
-                .where(
-                    BibliographicRecordModel.id.in_(select(eligible_ids.c.id)),
-                    column.is_not(None),
-                )
-                .group_by(column)
-                .order_by(func.count().desc(), column.asc())
-                .limit(30)
-            )
-            facets[dim] = tuple(
-                FacetCount(value=str(value), count=int(n))
-                for value, n in (await self._session.execute(facet_stmt)).all()
-            )
-
+        cube = await self._facet_cube(scope)
         return BrowsePage(
             items=items,
-            total=int(total),
+            total=cube.total(selection),
             limit=capped_limit,
             offset=capped_offset,
-            facets=facets,
+            facets={
+                dim: tuple(
+                    FacetCount(value=c.value, count=c.records) for c in cube.counts(dim, selection)
+                )
+                for dim in FACET_DIMENSIONS
+            },
         )
+
+    async def _facet_cube(self, scope: Sequence[ColumnElement[bool]]) -> FacetCube:
+        """The cube the browse counts come from.
+
+        Unscoped, it is the whole catalogue's, which the injected source keeps
+        cached: the front-door /browse runs no aggregate at all. Scoped, it is
+        built for that set in one GROUP BY — one pass instead of five.
+        """
+        if not scope and self._catalogue_facets is not None:
+            return await self._catalogue_facets.load()
+        return await load_facet_cube(self._session, scope)
+
+    def _browse_scope(
+        self,
+        *,
+        author: str | None,
+        year_from: int | None,
+        year_to: int | None,
+        available_only: bool,
+        library_branch_codes: list[str] | None,
+    ) -> list[ColumnElement[bool]]:
+        conditions: list[ColumnElement[bool]] = []
+        if author is not None:
+            conditions.append(
+                select(ContributorModel.record_id)
+                .where(
+                    ContributorModel.record_id == BibliographicRecordModel.id,
+                    ContributorModel.role == "author",
+                    ContributorModel.name == author,
+                )
+                .exists()
+            )
+        if year_from is not None:
+            conditions.append(BibliographicRecordModel.pub_year >= year_from)
+        if year_to is not None:
+            conditions.append(BibliographicRecordModel.pub_year <= year_to)
+        # Library scope (L3) — a hard pre-filter, not a facet.
+        library = _library_scope_condition(library_branch_codes)
+        if library is not None:
+            conditions.append(library)
+        if available_only:
+            conditions.append(self._available_condition())
+        return conditions
+
+    def _available_condition(self) -> ColumnElement[bool]:
+        """ "Solo disponibles ahora" (D-I): optimistic availability.
+
+        When the reader has a primary branch it means "available at MY
+        library"; anon/no-follow keeps the network-wide meaning. Server-side
+        EXISTS so pagination stays exact (distance/radius never enter here;
+        that's client-side).
+        """
+        latest = (
+            select(
+                AvailabilitySnapshotModel.copy_id.label("copy_id"),
+                AvailabilitySnapshotModel.status.label("status"),
+            )
+            .distinct(AvailabilitySnapshotModel.copy_id)
+            .order_by(
+                AvailabilitySnapshotModel.copy_id,
+                AvailabilitySnapshotModel.observed_at.desc(),
+            )
+            .subquery()
+        )
+        avail_exists = (
+            select(CopyModel.id)
+            .outerjoin(latest, latest.c.copy_id == CopyModel.id)
+            .where(
+                CopyModel.record_id == BibliographicRecordModel.id,
+                CopyModel.is_active.is_(True),
+                func.coalesce(latest.c.status, AvailabilityStatus.UNKNOWN.value).notin_(
+                    _BLOCKING_STATUSES
+                ),
+            )
+        )
+        if self._primary_branch_code is not None:
+            avail_exists = avail_exists.where(CopyModel.branch_code == self._primary_branch_code)
+        return avail_exists.exists()
 
     async def authors(
         self, *, query: str | None = None, limit: int = 30
@@ -468,12 +493,16 @@ class PostgresCatalogReadRepository:
 
         Ranks records by cosine distance to `query_vector` (the caller embeds
         the user's query with the same model). Only records that already have
-        an embedding participate; the HNSW `vector_cosine_ops` index serves the
-        ORDER BY. `scope` applies the same literary/non-fiction filter as FTS.
+        an embedding participate. `scope` applies the same literary/non-fiction
+        filter as FTS.
 
-        `total` is the count of *embeddable* records matching the scope (the
-        candidate pool), not a relevance threshold — KNN always returns its
-        top-k, so `total` exists only to drive has_more/pagination symmetry.
+        The nearest `knn_pool` records come from a walk of the HNSW index,
+        whose ORDER BY must be the distance and nothing else; the D16
+        tie-break (relevance, then titn) is applied outside, over that pool.
+        `total` is the pool's size, as in hybrid search: a nearest-neighbour
+        query has no "matching" set to count, and counting the embedded
+        catalogue was a full scan that grew with the backfill (15 s on
+        2026-11-26). Pagination therefore stops at the pool.
         """
         capped_limit = max(1, min(limit, _MAX_SEARCH_LIMIT))
         capped_offset = max(0, offset)
@@ -484,23 +513,32 @@ class PostgresCatalogReadRepository:
                 query=query, items=(), total=0, limit=capped_limit, offset=capped_offset
             )
 
-        base_q = select(BibliographicRecordModel).where(
+        distance = BibliographicRecordModel.embedding.cosine_distance(vector)
+        nearest_q = select(BibliographicRecordModel.id, distance.label("distance")).where(
             BibliographicRecordModel.embedding.is_not(None)
         )
-        base_q = self._apply_scope(base_q, scope)
-        base_q = self._apply_library_scope(base_q, library_branch_codes)
+        nearest_q = self._apply_library_scope(
+            self._apply_scope(nearest_q, scope), library_branch_codes
+        )
+        nearest = nearest_q.order_by(distance.asc()).limit(self._knn_pool).subquery("nearest")
+        # Scope filters apply after the walk has collected `hnsw.ef_search`
+        # candidates; the iterative scan keeps walking until the pool is full.
+        await self._session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
 
         total = (
-            await self._session.execute(select(func.count()).select_from(base_q.subquery()))
+            await self._session.execute(select(func.count()).select_from(nearest))
         ).scalar_one()
 
-        distance = BibliographicRecordModel.embedding.cosine_distance(vector)
         # D16: cosine distance drives ordering; relevance only breaks ties.
         page_stmt = (
-            _join_relevance(base_q)
+            _join_relevance(
+                select(BibliographicRecordModel).join(
+                    nearest, nearest.c.id == BibliographicRecordModel.id
+                )
+            )
             .options(selectinload(BibliographicRecordModel.contributors))
             .order_by(
-                distance.asc(),
+                nearest.c.distance.asc(),
                 RecordRelevanceModel.score.desc(),
                 BibliographicRecordModel.titn.asc(),
             )
@@ -613,24 +651,9 @@ class PostgresCatalogReadRepository:
 
     @staticmethod
     def _apply_library_scope(stmt: _SelectT, branch_codes: list[str] | None) -> _SelectT:
-        """Hard-filter to records held in a set of branches (Libraries L3).
-
-        ``branch_codes=None`` is the full catalogue (no filter). Otherwise keep
-        only records with at least one *active* copy in one of those branches —
-        the same EXISTS shape the availability filter uses. An empty list would
-        match nothing, so callers pass ``None`` (not ``[]``) for "no scope".
-        """
-        if branch_codes is None:
-            return stmt
-        return stmt.where(
-            select(CopyModel.id)
-            .where(
-                CopyModel.record_id == BibliographicRecordModel.id,
-                CopyModel.is_active.is_(True),
-                CopyModel.branch_code.in_(branch_codes),
-            )
-            .exists()
-        )
+        """Hard-filter to records held in a set of branches (Libraries L3)."""
+        condition = _library_scope_condition(branch_codes)
+        return stmt if condition is None else stmt.where(condition)
 
     async def _summarize(
         self, rows: Sequence[BibliographicRecordModel]
@@ -733,3 +756,31 @@ def _join_relevance[S: Select[Any]](stmt: S) -> S:
         RecordRelevanceModel,
         RecordRelevanceModel.record_id == BibliographicRecordModel.id,
     )
+
+
+def _library_scope_condition(branch_codes: list[str] | None) -> ColumnElement[bool] | None:
+    """Records with at least one *active* copy in one of `branch_codes`.
+
+    ``None`` is the full catalogue (no condition). An empty list would match
+    nothing, so callers pass ``None`` (not ``[]``) for "no scope".
+    """
+    if branch_codes is None:
+        return None
+    return (
+        select(CopyModel.id)
+        .where(
+            CopyModel.record_id == BibliographicRecordModel.id,
+            CopyModel.is_active.is_(True),
+            CopyModel.branch_code.in_(branch_codes),
+        )
+        .exists()
+    )
+
+
+def _selected(selection: FacetSelection) -> list[ColumnElement[bool]]:
+    """Equality conditions for the facet values picked in `selection`."""
+    return [
+        getattr(BibliographicRecordModel, dim) == getattr(selection, dim)
+        for dim in FACET_DIMENSIONS
+        if getattr(selection, dim) is not None
+    ]

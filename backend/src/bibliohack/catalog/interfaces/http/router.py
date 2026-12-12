@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: TC002
 
 from bibliohack.catalog.application.ports import (
     Embedder,  # noqa: TC001 (FastAPI dep introspection)
+    FacetCubeSource,  # noqa: TC001 (FastAPI dep introspection)
     QueryRewriter,  # noqa: TC001 (FastAPI dep introspection)
 )
 from bibliohack.catalog.application.use_cases.hybrid_search import HybridSearch
@@ -47,7 +48,12 @@ from bibliohack.holdings.infrastructure.postgres.branch_repository import (
 )
 from bibliohack.identity.domain.user import User  # noqa: TC001 (FastAPI dep introspection)
 from bibliohack.identity.interfaces.http.dependencies import get_optional_user
-from bibliohack.interfaces.http.dependencies import get_embedder, get_query_rewriter, get_session
+from bibliohack.interfaces.http.dependencies import (
+    get_catalogue_facets,
+    get_embedder,
+    get_query_rewriter,
+    get_session,
+)
 
 if TYPE_CHECKING:
     from bibliohack.catalog.application.dto import (
@@ -154,6 +160,7 @@ async def search_catalog(
     embedder: Annotated[Embedder | None, Depends(get_embedder)],
     user: Annotated[User | None, Depends(get_optional_user)],
     rewriter: Annotated[QueryRewriter, Depends(get_query_rewriter)],
+    catalogue_facets: Annotated[FacetCubeSource, Depends(get_catalogue_facets)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     scope: Annotated[
@@ -201,7 +208,9 @@ async def search_catalog(
     non-fiction); pass `scope=all` for the whole mirror.
     """
     primary_branch = await _resolve_primary_branch(session, user)
-    repo = PostgresCatalogReadRepository(session, primary_branch_code=primary_branch)
+    repo = PostgresCatalogReadRepository(
+        session, primary_branch_code=primary_branch, catalogue_facets=catalogue_facets
+    )
     library_codes = await _resolve_library_codes(session, user, library_scope)
 
     # Rewrite path (§8.3.1): interpret a natural-language query and, when it
@@ -250,6 +259,7 @@ async def search_catalog(
 async def browse_catalog(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User | None, Depends(get_optional_user)],
+    catalogue_facets: Annotated[FacetCubeSource, Depends(get_catalogue_facets)],
     author: Annotated[
         str | None, Query(description="Exact contributor name, as returned by /catalog/authors.")
     ] = None,
@@ -284,7 +294,9 @@ async def browse_catalog(
     filter (latest snapshot == available on any branch).
     """
     primary_branch = await _resolve_primary_branch(session, user)
-    repo = PostgresCatalogReadRepository(session, primary_branch_code=primary_branch)
+    repo = PostgresCatalogReadRepository(
+        session, primary_branch_code=primary_branch, catalogue_facets=catalogue_facets
+    )
     library_codes = await _resolve_library_codes(session, user, library_scope)
     page = await repo.browse(
         author=author,

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         CanonMatchVia,
         CanonSeedWork,
     )
+    from bibliohack.catalog.domain.facet_cube import FacetCube
     from bibliohack.catalog.domain.titn import Titn
 
 
@@ -151,6 +152,21 @@ class OpacSearchGateway(Protocol):
         the offset to resume at — so a persisted cursor can march through the
         entire result set across runs."""
         ...
+
+
+# ───────────────────────────────────────────────────────────────
+# Browse facets — the catalogue navigator's counts
+# ───────────────────────────────────────────────────────────────
+
+
+class FacetCubeSource(Protocol):
+    """Supplies the facet cube of the whole catalogue (no filters, no scope).
+
+    The unfiltered /browse needs it on every view and it costs a full scan to
+    build, so implementations are free to serve a slightly stale cube.
+    """
+
+    async def load(self) -> FacetCube: ...
 
 
 # ───────────────────────────────────────────────────────────────
@@ -490,8 +506,9 @@ class CatalogReadRepository(Protocol):
 
         The caller embeds the user's query with the same model; this ranks
         records by cosine distance against the HNSW index. Only records that
-        already carry an embedding participate. An empty `query_vector`
-        returns an empty page.
+        already carry an embedding participate. `total` is the size of the
+        bounded neighbour pool the results page through, not a corpus count.
+        An empty `query_vector` returns an empty page.
         """
         ...
 
