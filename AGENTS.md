@@ -201,7 +201,10 @@ easy to break:
   waiting for a deploy. Use `op.get_context().autocommit_block()` with
   `CREATE/DROP INDEX CONCURRENTLY`, and rebuild an index an interrupted build
   left INVALID (`0025` shows how; `test_migration_0025_live_writers.py`
-  reproduces the interleaving).
+  reproduces the interleaving). The fixed `0025` then outran the deploy job's
+  25-minute budget and the job was cancelled mid-build, which is why such a
+  revision is marked `ONLINE = True` and left to the detached online phase
+  (`docker logs -f bibliohack-migrate-online`).
 
 - **Alert rules live in this repo, Prometheus lives on the NAS.**
   `infra/monitoring/prometheus/bibliohack-alerts.yml` is deployed by hand (the
@@ -226,8 +229,13 @@ easy to break:
   --check .`, `ruff check .`, `mypy src`, `pytest`.
 - **Docs gate:** after editing any `.md`, run `make docs`; CI fails if
   `docs/site/` is out of date.
-- **Migrations** ship in the api image and run (`alembic upgrade head`) on
-  deploy; add an Alembic revision for every schema change.
+- **Migrations** ship in the api image and run on deploy
+  (`infra/deploy/migrate.sh`); add an Alembic revision for every schema change.
+  Regular migrations run inside the deploy job (`bibliohack ops migrate --phase
+  blocking`). A revision that only builds or drops indexes CONCURRENTLY sets
+  `ONLINE = True` and runs in the detached `bibliohack-migrate-online` container
+  (`--phase online`), which outlives the job's 25 minutes. Don't mark anything
+  else online: code that needs it would start without it.
 - **Be a good OPAC citizen:** the crawler is polite by design (per-second
   throttle + per-run caps). Don't raise request rates casually — it hits a
   public library system.

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from bibliohack.ops.domain.health import CursorProgress
+    from bibliohack.ops.domain.migration_plan import PendingMigration
 
 
 @runtime_checkable
@@ -48,3 +49,16 @@ class MetricsFile(Protocol):
         ...
 
     def write(self, content: str) -> None: ...
+
+
+@runtime_checkable
+class SchemaMigrator(Protocol):
+    """The database schema's migrations: what is pending, and applying them."""
+
+    def pending(self) -> tuple[PendingMigration, ...]:
+        """Migrations not applied yet, oldest first."""
+        ...
+
+    def upgrade(self, target: str) -> None:
+        """Apply every pending migration up to and including `target`."""
+        ...
