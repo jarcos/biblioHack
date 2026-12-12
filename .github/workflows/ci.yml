@@ -235,10 +235,13 @@ jobs:
           | ssh -i "$HOME/.ssh/ci" -p "$PORT" -o StrictHostKeyChecking=accept-new \
               "$NAS" "mkdir -p $DIR && tar xzf - -C $DIR"
 
+      # Regular migrations run here; ones marked ONLINE (index builds
+      # CONCURRENTLY) go to a detached container that outlives this job.
+      # See infra/deploy/migrate.sh.
       - name: Build, start, and migrate
         run: |
           ssh -i "$HOME/.ssh/ci" -p "$PORT" -o StrictHostKeyChecking=accept-new "$NAS" \
-            "cd $DIR && $DC up -d --build && sleep 6 && $DC exec -T api alembic upgrade head"
+            "cd $DIR && $DC up -d --build && sleep 6 && sh infra/deploy/migrate.sh"
 
       - name: Post-deploy health gate (fails the deploy if unhealthy)
         run: |

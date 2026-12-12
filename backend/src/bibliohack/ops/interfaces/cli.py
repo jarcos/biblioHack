@@ -2,6 +2,7 @@
 
 bibliohack ops check-schema                         # exit 3 on schema drift
 bibliohack ops health-metrics --out /textfile/bibliohack.prom
+bibliohack ops migrate --phase blocking|online      # the deploy's two migration phases
 """
 
 from __future__ import annotations
@@ -12,12 +13,16 @@ from typing import TYPE_CHECKING
 
 import typer
 
+from bibliohack.ops.application.use_cases.apply_migrations import ApplyMigrations
 from bibliohack.ops.application.use_cases.check_schema_revision import CheckSchemaRevision
 from bibliohack.ops.application.use_cases.publish_health_metrics import PublishHealthMetrics
+from bibliohack.ops.domain.migration_plan import MigrationPhase  # noqa: TC001 (typer reads it)
+from bibliohack.ops.infrastructure.alembic_migrator import AlembicMigrator
 from bibliohack.ops.infrastructure.postgres_health_reader import PostgresHealthReader
 from bibliohack.ops.infrastructure.textfile import TextfileMetricsFile
 from bibliohack.shared.infrastructure import transactional_session
 from bibliohack.shared.infrastructure.schema_revision import EXPECTED_SCHEMA_REVISION
+from bibliohack.shared.infrastructure.settings import get_settings
 
 if TYPE_CHECKING:
     from bibliohack.ops.application.use_cases.check_schema_revision import SchemaCheck
@@ -26,7 +31,9 @@ if TYPE_CHECKING:
 # Distinct from 1 (a job's own failure) so run-job.sh can tell "refused" apart.
 SCHEMA_DRIFT_EXIT_CODE = 3
 
-ops_app = typer.Typer(no_args_is_help=True, help="Crawler-plane health checks and metrics.")
+ops_app = typer.Typer(
+    no_args_is_help=True, help="Crawler-plane health checks, metrics and schema migrations."
+)
 
 
 @ops_app.command("check-schema")
@@ -68,3 +75,20 @@ async def _publish(out: Path) -> CrawlerHealth:
             metrics_file=TextfileMetricsFile(out),
             expected_schema_revision=EXPECTED_SCHEMA_REVISION,
         ).execute()
+
+
+@ops_app.command("migrate")
+def migrate(
+    phase: MigrationPhase = typer.Option(
+        ..., "--phase", help="'blocking' (inside the deploy job) or 'online' (detached)."
+    ),
+    config: str = typer.Option("alembic.ini", "--config", help="Path to alembic.ini."),
+) -> None:
+    """Apply one deploy phase of the pending schema migrations.
+
+    `blocking` stops right before the first migration marked ``ONLINE = True``;
+    `online` runs from there to the head and does nothing when no online
+    migration is pending.
+    """
+    migrator = AlembicMigrator(config_path=config, database_url=get_settings().database_url_sync)
+    typer.echo(ApplyMigrations(migrator).execute(phase).message)

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Schema migrations for a deploy. The CI deploy job runs this on the NAS, from
+# the project directory, right after `docker compose up -d --build`.
+#
+# Two phases (backend/src/bibliohack/ops/domain/migration_plan.py):
+#   1. blocking, inside the job: every pending migration up to the first one
+#      marked `ONLINE = True`. A failure here fails the deploy.
+#   2. online, in a detached container that outlives the job: from there to
+#      the head. Only index builds CONCURRENTLY are marked online. They never
+#      block the API, but on the 1.7M-row catalogue they take longer than the
+#      job's 25 minutes (2026-12-12: the job was cancelled mid-build). When
+#      nothing online is pending, the container exits at once.
+#
+# Watch it with `docker logs -f bibliohack-migrate-online`. When the schema
+# moves, the crawler's schema guard alert (BiblioEsquemaDesincronizado) asks
+# for the crawler rebuild.
+set -eu
+
+DOCKER=/usr/local/bin/docker
+DC="$DOCKER compose -f docker-compose.prod.yml"
+ONLINE=bibliohack-migrate-online
+
+$DC exec -T api bibliohack ops migrate --phase blocking
+
+if [ "$($DOCKER inspect -f '{{.State.Running}}' "$ONLINE" 2>/dev/null || echo false)" = "true" ]; then
+  echo "online migrations from an earlier deploy are still running in $ONLINE; left alone."
+  echo "anything newer waits for the next deploy (docker logs -f $ONLINE)"
+  exit 0
+fi
+$DOCKER rm -f "$ONLINE" >/dev/null 2>&1 || true
+$DC run -d --no-deps --name "$ONLINE" api bibliohack ops migrate --phase online
+# One-shot: never restarted, whatever the api service's restart policy says.
+$DOCKER update --restart=no "$ONLINE" >/dev/null
+echo "online migration phase started: docker logs -f $ONLINE"

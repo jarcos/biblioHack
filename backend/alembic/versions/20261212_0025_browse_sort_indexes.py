@@ -47,6 +47,10 @@ down_revision: str | Sequence[str] | None = "20260930_0024"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Index builds only (CONCURRENTLY, never blocking the API): the deploy leaves
+# this revision to the detached online phase (`bibliohack ops migrate`).
+ONLINE = True
+
 _TITLE = "ix_bibliographic_records_title_titn"
 _NEWEST = "ix_bibliographic_records_newest"
 _OLD_PUB_YEAR = "ix_bibliographic_records_pub_year"
