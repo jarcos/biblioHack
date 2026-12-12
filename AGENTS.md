@@ -200,7 +200,9 @@ easy to break:
   writes that table all day, so a plain CREATE/DROP INDEX there is a deadlock
   waiting for a deploy. Use `op.get_context().autocommit_block()` with
   `CREATE/DROP INDEX CONCURRENTLY`, and rebuild an index an interrupted build
-  left INVALID (`0025` shows how; `test_migration_0025_live_writers.py`
+  left INVALID. But first check `pg_stat_progress_create_index`: an index is
+  also INVALID while a session whose client died is still building it, and
+  dropping it under that build fails (`0025` shows how; `test_migration_0025_live_writers.py`
   reproduces the interleaving). The fixed `0025` then outran the deploy job's
   25-minute budget and the job was cancelled mid-build, which is why such a
   revision is marked `ONLINE = True` and left to the detached online phase
