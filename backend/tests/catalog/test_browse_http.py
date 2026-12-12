@@ -473,6 +473,62 @@ async def test_scoped_browse_counts_live_in_a_single_pass(
     assert genre == {"narrative": 2}
 
 
+async def _page_plan(client: AsyncClient, seeded: str, sort: str) -> str:
+    """EXPLAIN the page query of a browse sorted by `sort`, with seq scans and
+    sorts priced out — six rows would be seq-scanned and sorted whatever the
+    indexes. The question is whether the order *can* come from an index."""
+    pages: list[tuple[str, object]] = []
+
+    def _grab(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        if "ORDER BY bibliographic_records." in statement and "LIMIT" in statement:
+            pages.append((statement, parameters))
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await client.get("/catalog/browse", params={"sort": sort})
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert r.status_code == 200, r.text
+    assert len(pages) == 1, pages
+    statement, parameters = pages[0]
+
+    engine = create_async_engine(seeded, future=True)
+    try:
+        async with engine.connect() as conn:
+            for guc in ("enable_seqscan", "enable_sort", "enable_incremental_sort"):
+                await conn.exec_driver_sql(f"SET {guc} = off")
+            rows = await conn.exec_driver_sql("EXPLAIN " + statement, parameters)  # type: ignore[arg-type]
+            return "\n".join(str(row[0]) for row in rows)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("sort", "index"),
+    [
+        ("title", "ix_bibliographic_records_title_titn"),
+        ("newest", "ix_bibliographic_records_newest"),
+    ],
+)
+async def test_sorted_browse_reads_its_order_from_an_index(
+    client: AsyncClient, seeded: str, sort: str, index: str
+) -> None:
+    """Launch blocker 2026-11-26: with the facet scans gone, the title sort
+    still read and sorted the whole 1.7M-row catalogue for 24 rows — no index
+    on `title`. Newest had the same problem: `ix_bibliographic_records_pub_year`
+    can't produce `pub_year DESC NULLS LAST, titn DESC`."""
+    plan = await _page_plan(client, seeded, sort)
+    assert index in plan, plan
+    assert " Sort " not in f" {plan} ", plan
+
+
 async def test_browse_rejects_unknown_genre(client: AsyncClient) -> None:
     r = await client.get("/catalog/browse", params={"genre": "telenovela"})
     assert r.status_code == 422

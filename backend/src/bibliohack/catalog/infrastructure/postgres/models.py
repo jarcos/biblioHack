@@ -139,10 +139,16 @@ class BibliographicRecordModel(Base):
         ),
         # Supports the default "literary" scope filter on search/listing.
         Index("ix_bibliographic_records_scope", "audience", "literary_form"),
-        # Browse facets/filters (the navigator): genre, language, pub_year.
+        # Browse facets/filters (the navigator): genre, language.
         Index("ix_bibliographic_records_genre", "genre"),
         Index("ix_bibliographic_records_language", "language"),
-        Index("ix_bibliographic_records_pub_year", "pub_year"),
+        # Browse sorts (migration 0025). `newest` also serves pub_year ranges.
+        Index("ix_bibliographic_records_title_titn", "title", "titn"),
+        Index(
+            "ix_bibliographic_records_newest",
+            text("pub_year DESC NULLS LAST"),
+            text("titn DESC"),
+        ),
     )
 
 
