@@ -131,3 +131,51 @@ async def test_migration_rebuilds_an_index_an_interrupted_build_left_invalid(
     valid, definition = row
     assert valid is True
     assert "(title, titn)" in definition
+
+
+async def test_migration_waits_for_a_build_still_running_in_another_session(
+    database: tuple[Config, str],
+) -> None:
+    """Regression 2026-12-12: an index is also INVALID while another session is
+    still building it. A migration cancelled at the deploy job's timeout lost
+    its client, but its server session kept building the title index. The
+    online phase took that index for a dead leftover and dropped it under the
+    running build: `tuple concurrently updated`. The migration must wait for
+    that build instead, and keep the index it produces."""
+    cfg, dsn = database
+    await asyncio.to_thread(command.downgrade, cfg, _BEFORE)
+
+    with psycopg.connect(dsn) as writer:
+        # A writer the other session's build has to wait for.
+        writer.execute("UPDATE bibliographic_records SET title = title WHERE false")
+
+        def _other_build() -> None:
+            with psycopg.connect(dsn, autocommit=True) as conn:
+                conn.execute(
+                    "CREATE INDEX CONCURRENTLY ix_bibliographic_records_title_titn "
+                    "ON bibliographic_records (title, titn)"
+                )
+
+        other = asyncio.create_task(asyncio.to_thread(_other_build))
+        deadline = time.monotonic() + 30
+        while _index_oid(dsn) is None:
+            assert time.monotonic() < deadline, "the other build never started"
+            await asyncio.sleep(0.1)
+        building_oid = _index_oid(dsn)
+
+        migration = asyncio.create_task(asyncio.to_thread(command.upgrade, cfg, "head"))
+        await asyncio.sleep(2)  # let the migration find the INVALID index
+        writer.commit()
+
+    await asyncio.wait_for(other, timeout=60)
+    await asyncio.wait_for(migration, timeout=60)  # raises on `tuple concurrently updated`
+
+    assert _index_oid(dsn) == building_oid  # kept, not dropped and rebuilt
+
+
+def _index_oid(dsn: str) -> int | None:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT to_regclass('ix_bibliographic_records_title_titn')::oid"
+        ).fetchone()
+    return None if row is None or row[0] is None else int(row[0])

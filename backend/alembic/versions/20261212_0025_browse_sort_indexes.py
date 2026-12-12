@@ -21,7 +21,8 @@ was waiting to write. The embedding backfill writes this table all day, so
 here every statement runs in an autocommit block with CONCURRENTLY, which never
 blocks writers (it waits for them instead). An interrupted concurrent build
 leaves an INVALID index that `IF NOT EXISTS` would accept, so a leftover
-invalid index is dropped and rebuilt. The builds scan the table twice, which
+invalid index is dropped and rebuilt, unless another session is still
+building it: then the migration waits for that build. The builds scan the table twice, which
 takes minutes on the NAS. The API keeps serving meanwhile.
 
 This revision moves `EXPECTED_SCHEMA_REVISION`: rebuild the crawler right
@@ -34,6 +35,7 @@ Create Date: 2026-12-12
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -55,6 +57,9 @@ _TITLE = "ix_bibliographic_records_title_titn"
 _NEWEST = "ix_bibliographic_records_newest"
 _OLD_PUB_YEAR = "ix_bibliographic_records_pub_year"
 
+# How often to look again while another session builds the same index.
+_POLL_SECONDS = 2.0
+
 _DEFINITIONS = {
     _TITLE: "(title, titn)",
     _NEWEST: "(pub_year DESC NULLS LAST, titn DESC)",
@@ -63,7 +68,24 @@ _DEFINITIONS = {
 
 
 def _build(name: str) -> None:
-    valid = (
+    # An index is INVALID both when a concurrent build died half-way and while
+    # one is still running in another session. 2026-12-12: a migration
+    # cancelled at the deploy job's timeout lost its client but kept building
+    # in the server, and dropping its index under it failed the online phase
+    # (`tuple concurrently updated`). Wait for a live build; drop a dead one.
+    while _being_built(name):
+        time.sleep(_POLL_SECONDS)
+    if _validity(name) is False:
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+    op.execute(
+        f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} "
+        f"ON bibliographic_records {_DEFINITIONS[name]}"
+    )
+
+
+def _validity(name: str) -> bool | None:
+    """True/False for an existing index, None when there is none."""
+    result: bool | None = (
         op.get_bind()
         .execute(
             sa.text(
@@ -74,11 +96,21 @@ def _build(name: str) -> None:
         )
         .scalar()
     )
-    if valid is False:  # left behind by an interrupted concurrent build
-        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
-    op.execute(
-        f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} "
-        f"ON bibliographic_records {_DEFINITIONS[name]}"
+    return result
+
+
+def _being_built(name: str) -> bool:
+    """Whether another session is building this index right now."""
+    return bool(
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index "
+                "WHERE index_relid = to_regclass(:name))"
+            ),
+            {"name": name},
+        )
+        .scalar()
     )
 
 
