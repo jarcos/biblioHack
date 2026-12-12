@@ -51,14 +51,14 @@ class PostgresCoverRepository:
 
         A read-model join into the catalog `isbns` table — the same pragmatic
         cross-context read shape the catalog read repo uses for holdings.
+
+        NOT EXISTS, never `NOT IN (subquery)`: Postgres plans NOT EXISTS as an
+        anti-join, while NOT IN degrades to comparing every ISBN with the whole
+        covers list once that list outgrows work_mem. In production that query
+        never finished, and by 2026-12-12 there were ~100 of them running.
         """
-        already_known = select(CoverModel.isbn_13)
-        stmt = (
-            select(IsbnModel.isbn)
-            .where(IsbnModel.isbn.not_in(already_known))
-            .distinct()
-            .limit(limit)
-        )
+        has_cover = select(CoverModel.isbn_13).where(CoverModel.isbn_13 == IsbnModel.isbn)
+        stmt = select(IsbnModel.isbn).where(~has_cover.exists()).distinct().limit(limit)
         return list((await self._session.execute(stmt)).scalars())
 
 

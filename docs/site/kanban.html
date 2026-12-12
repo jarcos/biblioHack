@@ -112,7 +112,13 @@
 
     <!-- ── DONE ──────────────────────────────────────────── -->
     <section class="col done">
-      <h2>Done <span class="n">49</span></h2>
+      <h2>Done <span class="n">50</span></h2>
+
+      <div class="card">
+        <h3>~100 zombie <code>covers</code> queries — NOT IN → NOT EXISTS</h3>
+        <p>Found 2026-12-12 because migration <code>0025</code>'s concurrent index build sat in «waiting for old snapshots» with 100 lockers. Every 2-hourly <code>covers</code> run had started <code>isbn NOT IN (SELECT isbn_13 FROM covers)</code>. Once the covers list outgrew <code>work_mem</code>, Postgres compared every catalogue ISBN with the whole list, so the query never finished. <code>run-job.sh</code> killed the client at its timeout, but the server kept going: about 100 queries, the oldest 8 days old, all eating NAS CPU and I/O. Fixed as <code>NOT EXISTS</code> (an anti-join), with a test that pins the plan at the smallest <code>work_mem</code>. The zombies were terminated by hand. It reaches production with the crawler rebuild. <strong>Not covered yet:</strong> a client-side job timeout still leaves server-side queries running. A <code>statement_timeout</code> on crawler sessions would bound them.</p>
+        <div class="meta"><span class="tag t-done">2026-12-12</span><span class="tag t-ops">NAS REBUILD</span></div>
+      </div>
 
       <div class="card">
         <h3>Crawl-plane detection layer — alerts + schema guard</h3>
