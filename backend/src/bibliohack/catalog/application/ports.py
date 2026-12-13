@@ -218,7 +218,7 @@ class QueryRewriter(Protocol):
     """Turns a natural-language query into structured search intent.
 
     User-facing inference, strictly best-effort: the implementation runs one
-    OpenRouter chat call (the free tier is fine for per-request work) and
+    OpenRouter chat call (on a fast model of its own: the user waits on it) and
     returns a :class:`RewrittenQuery`, or ``None`` when there's no useful
     structure to extract or anything at all goes wrong (HTTP, timeout, bad
     JSON). The caller treats ``None`` as "just run the literal query", so a

@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     # literal query. The free tier answers in 0.7-7 s (2026-12-13) and the
     # whole search has a 2 s target, so a slow rewrite is dropped, not waited on.
     query_rewrite_budget_seconds: float = 1.5
+    # The rewrite is the one LLM call a user waits on, so it gets a fast paid
+    # model of its own (José's call, 2026-12-13): measured on prod queries,
+    # Haiku 5.5 answered in a median 0.9 s and the free tier in 3-32 s. Its
+    # cost is about $0.0001 a query. Background jobs keep `openrouter_model`.
+    query_rewrite_model: str = "anthropic/claude-haiku-5.5"
 
     # ───── Recommendations (§4 / M5) ─────
     recommendations_limit: int = 12

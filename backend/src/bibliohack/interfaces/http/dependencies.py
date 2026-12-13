@@ -232,7 +232,7 @@ def get_query_rewriter(
         return NullQueryRewriter()
     return _query_rewriter_for(
         settings.openrouter_api_key,
-        settings.openrouter_model,
+        settings.query_rewrite_model,
         settings.openrouter_base_url,
         settings.query_rewrite_budget_seconds,
     )
