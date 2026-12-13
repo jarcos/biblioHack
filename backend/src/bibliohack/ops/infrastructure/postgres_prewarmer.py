@@ -1,8 +1,10 @@
-"""Postgres adapter for `RelationPrewarmer`: `pg_prewarm(rel, 'read')`.
+"""Postgres adapter for `RelationPrewarmer`: `pg_prewarm(rel, 'buffer')`.
 
-'read' fills the OS page cache, not shared_buffers: the hot set is about as
-large as shared_buffers (2 GB), so loading it there would evict other pages.
-Needs the pg_prewarm extension (migration 0027).
+'buffer' loads the relation into shared_buffers, not just the OS page cache.
+On 2026-12-13 an SMB copy on the NAS pushed the OS cache out within minutes of
+a deploy, so 'read' left new semantic searches reading ~4,000 blocks from the
+HDDs (5-12 s). The hot set (half-precision index 1.6 GB plus the latest copy
+status 1 GB) fits in shared_buffers (4 GB). Needs pg_prewarm (migration 0027).
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _RELATION = text("SELECT to_regclass(:relation)")
-_PREWARM = text("SELECT pg_prewarm(to_regclass(:relation), 'read')")
+_PREWARM = text("SELECT pg_prewarm(to_regclass(:relation), 'buffer')")
 
 
 class PostgresPrewarmer:

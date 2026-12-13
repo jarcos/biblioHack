@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     openrouter_model: str = "openrouter/auto:free"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # The longest a search waits for the LLM query rewrite before it runs the
+    # literal query. The free tier answers in 0.7-7 s (2026-12-13) and the
+    # whole search has a 2 s target, so a slow rewrite is dropped, not waited on.
+    query_rewrite_budget_seconds: float = 1.5
 
     # ───── Recommendations (§4 / M5) ─────
     recommendations_limit: int = 12
