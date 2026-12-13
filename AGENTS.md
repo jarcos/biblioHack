@@ -228,11 +228,12 @@ easy to break:
   beats the `postgresql.conf` that lives in the data volume. When you add a
   preloaded library, keep `timescaledb` first in that list: without it the
   hypertables don't open. The HNSW index (4.8 GB) doesn't fit in
-  shared_buffers, so it lives in the OS cache, and a big backfill evicts it.
-  Then each new semantic search reads ~20k blocks from disk (5-50 s on
-  2026-12-12). `migrate.sh` runs `bibliohack ops prewarm` after the
-  migrations to read it back. Run it by hand after any heavy job:
-  `docker exec bibliohack-api bibliohack ops prewarm`.
+  shared_buffers, so it lives in the OS cache, and a big backfill evicts it,
+  together with `copy_latest_status`, which every result page probes once
+  per copy. New semantic searches then took 5-50 s (2026-12-12).
+  `migrate.sh` runs `bibliohack ops prewarm` after the migrations to read
+  them back (`HOT_INDEXES` in `prewarm_hot_indexes.py`). Run it by hand after
+  any heavy job: `docker exec bibliohack-api bibliohack ops prewarm`.
 
 - **Alert rules live in this repo, Prometheus lives on the NAS.**
   `infra/monitoring/prometheus/bibliohack-alerts.yml` is deployed by hand (the
