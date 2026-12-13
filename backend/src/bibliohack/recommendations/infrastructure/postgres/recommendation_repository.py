@@ -27,6 +27,7 @@ from bibliohack.catalog.domain.literary_profile import (
     default_scope_audiences,
     default_scope_forms,
 )
+from bibliohack.catalog.infrastructure.postgres.knn_sql import cosine_distance_to
 from bibliohack.catalog.infrastructure.postgres.models import BibliographicRecordModel
 from bibliohack.holdings.infrastructure.postgres.models import CopyModel
 from bibliohack.reading_history.infrastructure.postgres.models import ShelfEntryModel
@@ -316,7 +317,7 @@ class PostgresCandidateRetriever:
         if feedback is not None and feedback.excluded:
             excluded_ids += [UUID(rid) for rid in feedback.excluded]
 
-        distance = BibliographicRecordModel.embedding.cosine_distance(centroid)
+        distance = cosine_distance_to(centroid)
         # "Held in a followed branch?" — a correlated EXISTS, present only when
         # the caller passed branches (drives the L4 boost / nearby-only filter).
         codes = followed_branch_codes or None
@@ -395,7 +396,7 @@ class PostgresCandidateRetriever:
         if not vector:
             return CandidateBatch(liked_books=(), candidates=())
 
-        distance = BibliographicRecordModel.embedding.cosine_distance(vector)
+        distance = cosine_distance_to(vector)
         stmt = (
             select(BibliographicRecordModel, distance.label("distance"))
             .where(

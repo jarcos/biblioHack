@@ -222,6 +222,14 @@ easy to break:
   cap with `SET LOCAL statement_timeout` inside its transaction. Crawler
   sessions have no cap.
 
+- **A KNN measures distance with `cosine_distance_to` (`catalog/infrastructure/postgres/knn_sql.py`).**
+  Since 0028/0029 the only HNSW index is on `embedding::halfvec(1024)`.
+  Postgres walks an expression index only when the ORDER BY uses that same
+  expression, so a new query that writes `embedding.cosine_distance(...)`
+  scans and sorts the whole embedded catalogue. The ORDER BY must still be
+  the distance and nothing else (tie-breaks go in an outer query). The plan
+  tests in `tests/catalog/test_catalog_http.py` check that the index is used.
+
 - **Postgres memory is set on the command line, not in `postgresql.conf`.**
   `docker-compose.prod.yml` passes `shared_buffers=2GB`, `pg_prewarm` in
   `shared_preload_libraries` and `pg_prewarm.autoprewarm=on` with `-c`, which

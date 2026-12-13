@@ -80,7 +80,7 @@ async def test_the_adapter_reads_an_index_and_counts_its_blocks(dsn: str) -> Non
     engine = make_engine(get_settings())
     try:
         async with make_session_factory(engine)() as session:
-            blocks = await PostgresPrewarmer(session).prewarm("ix_bibrec_embedding_hnsw")
+            blocks = await PostgresPrewarmer(session).prewarm("ix_bibrec_embedding_hnsw_half")
         assert blocks >= 1
     finally:
         await engine.dispose()
@@ -101,4 +101,4 @@ async def test_an_unknown_relation_is_a_lookup_error(dsn: str) -> None:
 def test_the_cli_prewarms_the_hot_indexes(dsn: str) -> None:
     result = CliRunner().invoke(ops_app, ["prewarm"])
     assert result.exit_code == 0, result.output
-    assert "prewarmed ix_bibrec_embedding_hnsw" in result.output
+    assert "prewarmed ix_bibrec_embedding_hnsw_half" in result.output

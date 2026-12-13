@@ -34,6 +34,7 @@ from bibliohack.catalog.domain.literary_profile import (
     default_scope_forms,
 )
 from bibliohack.catalog.infrastructure.postgres.facet_cube_source import load_facet_cube
+from bibliohack.catalog.infrastructure.postgres.knn_sql import cosine_distance_to
 from bibliohack.catalog.infrastructure.postgres.models import (
     BibliographicRecordModel,
     ContributorModel,
@@ -481,7 +482,7 @@ class PostgresCatalogReadRepository:
                 query=query, items=(), total=0, limit=capped_limit, offset=capped_offset
             )
 
-        distance = BibliographicRecordModel.embedding.cosine_distance(vector)
+        distance = cosine_distance_to(vector)
         nearest_q = select(BibliographicRecordModel.id, distance.label("distance")).where(
             BibliographicRecordModel.embedding.is_not(None)
         )
@@ -549,7 +550,7 @@ class PostgresCatalogReadRepository:
         if anchor is None or anchor.embedding is None:
             return ()
 
-        distance = BibliographicRecordModel.embedding.cosine_distance(anchor.embedding)
+        distance = cosine_distance_to(anchor.embedding)
         # The KNN ORDER BY must be the distance and NOTHING else: that is the
         # only shape pgvector can serve from the HNSW index. Until 2026-10-23
         # this also ordered by titn, which forced a parallel seq scan + sort of

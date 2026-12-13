@@ -10,4 +10,4 @@ Move it with every migration. `tests/shared/test_schema_revision.py` fails
 until it matches the Alembic head.
 """
 
-EXPECTED_SCHEMA_REVISION = "20261213_0028"
+EXPECTED_SCHEMA_REVISION = "20261213_0029"
