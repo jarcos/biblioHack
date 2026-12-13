@@ -1,7 +1,8 @@
 """PrewarmHotIndexes — read the relations requests can't afford to miss into memory.
 
-The semantic search walks an HNSW index of 4.8 GB (2026-12-12) with 2 GB of
-shared_buffers in front of it, so it lives on the OS page cache. A deploy's
+The semantic search walks an HNSW index (4.8 GB in float on 2026-12-12, half
+that since 0028) with 2 GB of shared_buffers in front of it, so part of it
+lives on the OS page cache. A deploy's
 backfill can push it out of that cache too, and then every new query reads
 ~20k blocks from disk: 5-50 s measured right after migration 0026. The deploy
 runs this after its migrations (`bibliohack ops prewarm`), so the first
@@ -20,7 +21,8 @@ if TYPE_CHECKING:
     from bibliohack.ops.application.ports import RelationPrewarmer
 
 HOT_INDEXES: tuple[str, ...] = (
-    "ix_bibrec_embedding_hnsw",
+    # Half precision (0028): every KNN walks it (knn_sql.py).
+    "ix_bibrec_embedding_hnsw_half",
     # Probed once per copy on every result page; written whole by 0026, so
     # cold after it (3.3 ms per probe from disk, 2026-12-13). ~1 GB together.
     "copy_latest_status",

@@ -546,6 +546,11 @@ async def test_similar_422_for_invalid_titn(client: AsyncClient) -> None:
     assert r.status_code == 422
 
 
+# The half-precision index (0028): a float index has one 1024-float vector per
+# 8 KB page and outgrew the cache (2026-12-13), so the KNN must walk this one.
+_HALF_INDEX = "ix_bibrec_embedding_hnsw_half"
+
+
 async def _capture_knn_statement(
     semantic_client: AsyncClient, path: str
 ) -> tuple[str, tuple[object, ...]]:
@@ -607,7 +612,7 @@ async def test_similar_knn_is_served_by_the_hnsw_index(
         semantic_client, "/catalog/records/1/similar"
     )
     plan = await _plan_without_seqscan(applied_db, statement, parameters)
-    assert "ix_bibrec_embedding_hnsw" in plan, plan
+    assert _HALF_INDEX in plan, plan
 
 
 async def test_similar_fills_the_strip_when_scope_hides_the_nearest(
@@ -682,7 +687,7 @@ async def test_semantic_knn_is_served_by_the_hnsw_index(
     assert statements
     for statement, parameters in statements:
         plan = await _plan_without_seqscan(applied_db, statement, parameters)
-        assert "ix_bibrec_embedding_hnsw" in plan, plan
+        assert _HALF_INDEX in plan, plan
 
 
 async def test_semantic_total_is_the_neighbour_pool_not_the_embedded_catalogue(

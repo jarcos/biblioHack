@@ -1,7 +1,7 @@
 """Postgres adapter for `RelationPrewarmer`: `pg_prewarm(rel, 'read')`.
 
-'read' fills the OS page cache, not shared_buffers: the hot index (4.8 GB) is
-larger than shared_buffers (2 GB), so loading it there would only evict itself.
+'read' fills the OS page cache, not shared_buffers: the hot set is about as
+large as shared_buffers (2 GB), so loading it there would evict other pages.
 Needs the pg_prewarm extension (migration 0027).
 """
 

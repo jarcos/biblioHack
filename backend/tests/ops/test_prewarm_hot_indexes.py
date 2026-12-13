@@ -31,7 +31,9 @@ class _Prewarmer:
 
 
 def test_the_vector_index_is_hot() -> None:
-    assert "ix_bibrec_embedding_hnsw" in HOT_INDEXES
+    """The half-precision one (0028); the float index is gone (0029)."""
+    assert "ix_bibrec_embedding_hnsw_half" in HOT_INDEXES
+    assert "ix_bibrec_embedding_hnsw" not in HOT_INDEXES
 
 
 def test_the_latest_copy_status_is_hot() -> None:
