@@ -44,18 +44,20 @@ services:
     # de la migracion 0026 lo saco de alli: cada busqueda semantica nueva leia
     # ~20.000 bloques de disco y tardaba 5-50 s. 2 GB para lo caliente (el NAS
     # tiene 20 GB; ~12 GB libres al medirlo), y `autoprewarm` vuelve a cargar
-    # esos bloques tras un reinicio. El indice entero no cabe: el deploy lo
-    # relee en la cache del sistema (`bibliohack ops prewarm`, migrate.sh).
+    # esos bloques tras un reinicio. 13-12-2026: 4 GB. El indice pasa a halfvec
+    # (1,6 GB) y, con el estado de copias (1 GB), cabe entero; el deploy lo carga
+    # en shared_buffers (`bibliohack ops prewarm`, migrate.sh). En la cache del
+    # sistema no aguantaba: una copia por SMB al NAS lo echaba en minutos.
     # `-c` gana a postgresql.conf, que vive en el volumen de datos.
     command:
       - postgres
       - -c
-      - shared_buffers=2GB
+      - shared_buffers=4GB
       - -c
       - shared_preload_libraries=timescaledb,pg_prewarm
       - -c
       - pg_prewarm.autoprewarm=on
-    # Apagado rapido (SIGINT) y tiempo para escribir 2 GB de buffers antes del
+    # Apagado rapido (SIGINT) y tiempo para escribir 4 GB de buffers antes del
     # SIGKILL; con los 10 s por defecto un reinicio podia acabar en recuperacion.
     stop_signal: SIGINT
     stop_grace_period: 2m

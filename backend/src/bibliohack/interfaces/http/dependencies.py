@@ -28,6 +28,10 @@ from bibliohack.catalog.infrastructure.llm.openrouter_query_rewriter import (
     NullQueryRewriter,
     OpenRouterQueryRewriter,
 )
+from bibliohack.catalog.infrastructure.llm.rewriter_decorators import (
+    CachedQueryRewriter,
+    TimeBoxedQueryRewriter,
+)
 from bibliohack.catalog.infrastructure.postgres.facet_cube_source import (
     PostgresFacetCubeSource,
     PostgresScopedFacetCubeSource,
@@ -220,12 +224,31 @@ def get_query_rewriter(
     """FastAPI dependency: the LLM query rewriter (§8.3.1).
 
     A real OpenRouter rewriter when the key is configured, else a Null rewriter
-    that never rewrites — so search degrades cleanly to the literal query.
+    that never rewrites — so search degrades cleanly to the literal query. The
+    real one is time-boxed and cached, and shared by the whole process so its
+    cache outlives a request.
     """
     if not settings.openrouter_api_key:
         return NullQueryRewriter()
-    return OpenRouterQueryRewriter(
-        api_key=settings.openrouter_api_key,
-        model=settings.openrouter_model,
-        base_url=settings.openrouter_base_url,
+    return _query_rewriter_for(
+        settings.openrouter_api_key,
+        settings.openrouter_model,
+        settings.openrouter_base_url,
+        settings.query_rewrite_budget_seconds,
+    )
+
+
+_REWRITES_TTL_SECONDS = 24 * 3600.0
+_REWRITES_MAX = 2048
+
+
+@lru_cache(maxsize=1)
+def _query_rewriter_for(
+    api_key: str, model: str, base_url: str, budget_seconds: float
+) -> QueryRewriter:
+    llm = OpenRouterQueryRewriter(api_key=api_key, model=model, base_url=base_url)
+    return CachedQueryRewriter(
+        TimeBoxedQueryRewriter(llm, budget_seconds=budget_seconds),
+        ttl_seconds=_REWRITES_TTL_SECONDS,
+        max_entries=_REWRITES_MAX,
     )

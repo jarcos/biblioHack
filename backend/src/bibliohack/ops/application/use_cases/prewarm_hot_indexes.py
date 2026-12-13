@@ -1,13 +1,12 @@
 """PrewarmHotIndexes — read the relations requests can't afford to miss into memory.
 
-The semantic search walks an HNSW index (4.8 GB in float on 2026-12-12, half
-that since 0028) with 2 GB of shared_buffers in front of it, so part of it
-lives on the OS page cache. A deploy's
-backfill can push it out of that cache too, and then every new query reads
-~20k blocks from disk: 5-50 s measured right after migration 0026. The deploy
-runs this after its migrations (`bibliohack ops prewarm`), so the first
-searches are as fast as the later ones. `pg_prewarm.autoprewarm` covers the
-other case, a Postgres restart, by restoring shared_buffers on its own.
+The semantic search walks an HNSW index (1.6 GB in half precision since
+0028/0029) and every result page probes `copy_latest_status`. Left to the OS
+page cache, they get pushed out by anything big on the NAS (a backfill, an SMB
+copy), and then every new query reads thousands of blocks from the HDDs: 5-50 s
+measured on 2026-12-12 and 13. The deploy runs this after its migrations
+(`bibliohack ops prewarm`) to load them into shared_buffers (4 GB), where they
+stay. `pg_prewarm.autoprewarm` covers a Postgres restart on its own.
 """
 
 from __future__ import annotations
