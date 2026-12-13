@@ -7,7 +7,7 @@ malformed JSON, model rambling) or a query with no extractable structure
 returns ``None``, and the caller falls back to a plain search — the rewriter
 can never make search worse, only better.
 
-User-facing, so it runs per request on the free tier; the caller gates the
+User-facing, so it runs per request on a fast model; the caller gates the
 call behind a cheap heuristic (`should_rewrite`) so short keyword queries
 never pay the round-trip.
 """
