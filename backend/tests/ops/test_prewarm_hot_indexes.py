@@ -34,6 +34,12 @@ def test_the_vector_index_is_hot() -> None:
     assert "ix_bibrec_embedding_hnsw" in HOT_INDEXES
 
 
+def test_the_latest_copy_status_is_hot() -> None:
+    """Every result page probes it per copy (2026-12-13: 491 probes at 3.3 ms
+    each from disk, 1.7 s of a semantic search, the day after 0026 wrote it)."""
+    assert {"copy_latest_status", "pk_copy_latest_status"} <= set(HOT_INDEXES)
+
+
 async def test_every_hot_index_is_read_and_reported_in_megabytes() -> None:
     prewarmer = _Prewarmer({"a": 128, "b": 640})
 
