@@ -16,6 +16,7 @@ from bibliohack.catalog.application.dto import (
 )
 from bibliohack.catalog.application.use_cases.rewrite_aware_search import (
     RewriteAwareSearch,
+    asks_for_structure,
     should_rewrite,
 )
 
@@ -154,3 +155,79 @@ async def test_cleaned_query_only_applied_silently() -> None:
     assert applied is None  # nothing structured → no chip
     assert repo.search_kwargs is not None
     assert repo.search_kwargs["query"] == "misterio Sevilla"  # cleaned text used
+
+
+# ── semantic mode: only queries with structure pay the LLM (2026-12-13) ──
+#
+# A new semantic search runs rewrite + embedding + KNN in a row, and the two
+# OpenRouter calls alone sum to ~2 s. A descriptive query gains little from the
+# rewrite (the embedding reads it as it is), so in semantic mode only a query
+# that asks for an author, a date, an order or "something like X" is rewritten.
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "lo último de Javier Cercas",  # order cue
+        "novelas de Carmen Martín Gaite",  # a name past the first word
+        "libros de Cela",
+        "libros publicados después de 2010",  # a year
+        "novelas de misterio de los años noventa",  # a decade
+        "ensayos recientes sobre el clima",  # order cue
+        "algo parecido a el nombre de la rosa",  # similarity
+        "obras del autor de patria",  # author cue
+    ],
+)
+def test_a_query_with_structure_asks_for_it(query: str) -> None:
+    assert asks_for_structure(query) is True
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "novelas sobre el mar y los faros",
+        "memorias de un médico rural en la posguerra",
+        "cómics de superhéroes para principiantes",
+        "libros de cocina mediterránea saludable",
+        "Historia del flamenco y sus cantaores",  # capital only at the start
+    ],
+)
+def test_a_descriptive_query_does_not(query: str) -> None:
+    assert asks_for_structure(query) is False
+
+
+async def test_semantic_mode_sends_a_descriptive_query_straight_to_search() -> None:
+    repo = _FakeRepo(browse_items=())
+    rewriter = _FakeRewriter(RewrittenQuery(cleaned_query="mar faros"))
+
+    await RewriteAwareSearch(read_repo=repo, embedder=None, rewriter=rewriter).execute(
+        query="novelas sobre el mar y los faros", mode="semantic"
+    )
+
+    assert rewriter.calls == 0
+    assert repo.search_kwargs is not None
+    assert repo.search_kwargs["query"] == "novelas sobre el mar y los faros"
+
+
+async def test_semantic_mode_still_rewrites_a_query_with_structure() -> None:
+    repo = _FakeRepo(browse_items=(_summary(1, "El impostor"),))
+    rewriter = _FakeRewriter(RewrittenQuery(author="Javier Cercas", sort="newest"))
+
+    _page, applied = await RewriteAwareSearch(
+        read_repo=repo, embedder=None, rewriter=rewriter
+    ).execute(query="lo último de Javier Cercas", mode="semantic")
+
+    assert rewriter.calls == 1
+    assert applied is not None
+    assert repo.browse_kwargs is not None
+
+
+async def test_keyword_mode_keeps_rewriting_descriptive_queries() -> None:
+    repo = _FakeRepo(browse_items=())
+    rewriter = _FakeRewriter(RewrittenQuery(cleaned_query="mar faros"))
+
+    await RewriteAwareSearch(read_repo=repo, embedder=None, rewriter=rewriter).execute(
+        query="novelas sobre el mar y los faros", mode="keyword"
+    )
+
+    assert rewriter.calls == 1

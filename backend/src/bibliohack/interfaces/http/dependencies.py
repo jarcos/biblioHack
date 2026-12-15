@@ -19,6 +19,7 @@ from bibliohack.catalog.application.ports import (
     QueryRewriter,  # noqa: TC001 (FastAPI dep introspection)
     ScopedFacetCubes,  # noqa: TC001 (FastAPI dep introspection)
 )
+from bibliohack.catalog.application.use_cases.warm_facet_cubes import WarmFacetCubes
 from bibliohack.catalog.infrastructure.embeddings.factory import build_embedder
 from bibliohack.catalog.infrastructure.facet_cube_cache import (
     CachedFacetCube,
@@ -134,6 +135,14 @@ def get_scoped_facets(
 ) -> ScopedFacetCubes:
     """FastAPI dependency: the per-scope facet cubes, cached per process."""
     return _scoped_facets_for_url(settings.database_url)
+
+
+def build_facet_cube_warmer(settings: Settings) -> WarmFacetCubes:
+    """The startup warmup, over the very caches the requests read."""
+    return WarmFacetCubes(
+        _catalogue_facets_for_url(settings.database_url),
+        _scoped_facets_for_url(settings.database_url),
+    )
 
 
 async def get_tx_session(
