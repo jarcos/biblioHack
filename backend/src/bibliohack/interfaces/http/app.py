@@ -7,6 +7,8 @@ M5 (recommendations).
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,7 @@ from bibliohack.covers.interfaces.http.router import router as covers_router
 from bibliohack.holdings.interfaces.http import branches_router
 from bibliohack.identity.interfaces.http.account_router import router as account_router
 from bibliohack.identity.interfaces.http.router import router as auth_router
+from bibliohack.interfaces.http.dependencies import build_facet_cube_warmer
 from bibliohack.interfaces.http.errors import register_error_handlers
 from bibliohack.interfaces.http.routers import health
 from bibliohack.reading_history.interfaces.http.router import router as shelf_router
@@ -41,9 +44,19 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings)
     log = structlog.get_logger()
     log.info("app.startup", env=settings.app_env, version=__version__)
+    # Behind the reader: the app serves while the facet cubes build.
+    warmup = (
+        asyncio.create_task(build_facet_cube_warmer(settings).execute())
+        if settings.warm_facet_cubes_on_startup
+        else None
+    )
     try:
         yield
     finally:
+        if warmup is not None and not warmup.done():
+            warmup.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await warmup
         log.info("app.shutdown")
 
 

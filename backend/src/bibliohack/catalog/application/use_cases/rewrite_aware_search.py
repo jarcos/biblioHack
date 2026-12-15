@@ -8,7 +8,9 @@ otherwise fall back to a plain keyword / semantic / hybrid search.
 Three deliberate safety nets keep this from ever making search worse:
 
 - A cheap local heuristic (`should_rewrite`) gates the LLM call, so a one-word
-  title or author never pays the round-trip (or the OpenRouter budget).
+  title or author never pays the round-trip (or the OpenRouter budget). In
+  semantic mode a second one (`asks_for_structure`) also skips descriptive
+  phrases, which the embedding reads as well as their rewrite.
 - The rewriter is best-effort: any failure returns None and we run the literal
   query.
 - A rewritten browse that returns nothing falls back to the literal search,
@@ -93,6 +95,61 @@ def should_rewrite(query: str) -> bool:
     return len(re.findall(r"\w+", cleaned)) >= _MIN_WORDS_FOR_NL
 
 
+# What makes a query worth the LLM in semantic mode: a request for an order, a
+# date, an author or "something like X". The embedding reads a descriptive
+# phrase as well as the rewrite's cleaned version of it, so those skip the call.
+_STRUCTURE_CUES = (
+    "lo ultimo",
+    "lo último",
+    "lo nuevo",
+    "reciente",
+    "mas nuevo",
+    "más nuevo",
+    "ordenad",
+    "antes de",
+    "despues de",
+    "después de",
+    "anteriores a",
+    "posteriores a",
+    "desde ",
+    "hasta ",
+    "decada",
+    "década",
+    "parecid",
+    "similar",
+    "al estilo de",
+    "en la linea de",
+    "en la línea de",
+    "del autor",
+    "de la autora",
+    "escrito por",
+    "escritos por",
+    "obras de",
+)
+_YEAR = re.compile(r"\b(1[0-9]|20)[0-9]{2}\b")
+_DECADE = re.compile(
+    r"\baños (veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|[0-9]0)\b"
+)
+_CAPITALISED = re.compile(r"^[A-ZÁÉÍÓÚÑÜ]")
+
+
+def asks_for_structure(query: str) -> bool:
+    """True when `query` asks for an author, a date, an order or a likeness.
+
+    The gate for the LLM in semantic mode (measured 2026-12-13: rewrite plus
+    embedding in a row came to ~2 s on their own). A capitalised word past the
+    first one reads as a name; a lower-case name is missed and the query is
+    searched as it stands, which still finds the author's books by meaning.
+    """
+    cleaned = query.strip()
+    lowered = cleaned.lower()
+    if any(cue in lowered for cue in _STRUCTURE_CUES):
+        return True
+    if _YEAR.search(lowered) or _DECADE.search(lowered):
+        return True
+    return any(_CAPITALISED.match(word) for word in cleaned.split()[1:])
+
+
 class RewriteAwareSearch:
     """Search that first tries to interpret a natural-language query."""
 
@@ -118,7 +175,8 @@ class RewriteAwareSearch:
         library_branch_codes: list[str] | None = None,
     ) -> tuple[SearchPage, RewrittenQuery | None]:
         rewritten: RewrittenQuery | None = None
-        if should_rewrite(query):
+        worth_it = should_rewrite(query) and (mode != "semantic" or asks_for_structure(query))
+        if worth_it:
             rewritten = await self._rewriter.rewrite(query)
 
         if rewritten is not None and rewritten.is_structured:

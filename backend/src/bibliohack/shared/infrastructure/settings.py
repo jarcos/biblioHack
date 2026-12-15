@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # backfills run long on purpose). A request the proxy has given up on must
     # not leave a full scan running in Postgres.
     api_statement_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Build the browse facet cubes when the API starts, so the first reader
+    # after a deploy doesn't wait 20-38 s for «solo disponibles». On in prod
+    # (docker-compose.prod.yml); off elsewhere so tests and dev don't scan.
+    warm_facet_cubes_on_startup: bool = False
 
     # ───── Redis ─────
     redis_url: str = "redis://localhost:6379/0"
