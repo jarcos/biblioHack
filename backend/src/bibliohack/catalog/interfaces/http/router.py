@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 # AsyncSession needs to be a *runtime* import here because FastAPI uses
 # `typing.get_type_hints()` to introspect the dependency annotations on
@@ -44,6 +44,7 @@ from bibliohack.catalog.interfaces.http.schemas import (
     SearchResponseSchema,
     SimilarResponseSchema,
 )
+from bibliohack.catalog.interfaces.http.timed_ports import TimedEmbedder, TimedQueryRewriter
 from bibliohack.holdings.infrastructure.postgres.branch_repository import (
     PostgresBranchRepository,
 )
@@ -56,6 +57,7 @@ from bibliohack.interfaces.http.dependencies import (
     get_scoped_facets,
     get_session,
 )
+from bibliohack.interfaces.http.server_timing import ServerTiming, TimedCalls
 
 if TYPE_CHECKING:
     from bibliohack.catalog.application.dto import (
@@ -158,6 +160,7 @@ async def get_record(
 )
 async def search_catalog(
     q: Annotated[str, Query(min_length=1, description="Free-text search query.")],
+    response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
     embedder: Annotated[Embedder | None, Depends(get_embedder)],
     user: Annotated[User | None, Depends(get_optional_user)],
@@ -209,49 +212,64 @@ async def search_catalog(
     `scope` defaults to `literary` (hides confidently children's/youth or
     non-fiction); pass `scope=all` for the whole mirror.
     """
-    primary_branch = await _resolve_primary_branch(session, user)
-    repo = PostgresCatalogReadRepository(
-        session, primary_branch_code=primary_branch, catalogue_facets=catalogue_facets
-    )
-    library_codes = await _resolve_library_codes(session, user, library_scope)
-
-    # Rewrite path (§8.3.1): interpret a natural-language query and, when it
-    # carries structured intent, serve it as a faceted browse. The use case
-    # gates the LLM call behind a heuristic and falls back to the literal
-    # search on any miss, so this never degrades the default experience. The
-    # effective `mode` reported stays the requested one (the free-text fallback
-    # still honours it); a structured rewrite is signalled by `rewritten`.
-    if rewrite:
-        page, applied = await RewriteAwareSearch(
-            read_repo=repo, embedder=embedder, rewriter=rewriter
-        ).execute(
-            query=q,
-            mode=mode.value if embedder is not None else SearchMode.KEYWORD.value,
-            limit=limit,
-            offset=offset,
-            scope=scope,
-            library_branch_codes=library_codes,
+    # Every step is timed into a `Server-Timing` header (prep, rewrite, embed,
+    # db, total) so a slow search can be broken down from outside the server.
+    timing = ServerTiming()
+    try:
+        with timing.measure("prep"):
+            primary_branch = await _resolve_primary_branch(session, user)
+            library_codes = await _resolve_library_codes(session, user, library_scope)
+        repo = TimedCalls(
+            PostgresCatalogReadRepository(
+                session, primary_branch_code=primary_branch, catalogue_facets=catalogue_facets
+            ),
+            step="db",
+            timing=timing,
         )
-        effective_mode = mode if embedder is not None and applied is None else SearchMode.KEYWORD
-        return _page_to_schema(page, mode=effective_mode, rewritten=applied)
+        embedder = TimedEmbedder(embedder, timing) if embedder is not None else None
+        rewriter = TimedQueryRewriter(rewriter, timing)
 
-    if mode is SearchMode.HYBRID and embedder is not None:
-        page = await HybridSearch(read_repo=repo, embedder=embedder).execute(
+        # Rewrite path (§8.3.1): interpret a natural-language query and, when it
+        # carries structured intent, serve it as a faceted browse. The use case
+        # gates the LLM call behind a heuristic and falls back to the literal
+        # search on any miss, so this never degrades the default experience. The
+        # effective `mode` reported stays the requested one (the free-text fallback
+        # still honours it); a structured rewrite is signalled by `rewritten`.
+        if rewrite:
+            page, applied = await RewriteAwareSearch(
+                read_repo=repo, embedder=embedder, rewriter=rewriter
+            ).execute(
+                query=q,
+                mode=mode.value if embedder is not None else SearchMode.KEYWORD.value,
+                limit=limit,
+                offset=offset,
+                scope=scope,
+                library_branch_codes=library_codes,
+            )
+            effective_mode = (
+                mode if embedder is not None and applied is None else SearchMode.KEYWORD
+            )
+            return _page_to_schema(page, mode=effective_mode, rewritten=applied)
+
+        if mode is SearchMode.HYBRID and embedder is not None:
+            page = await HybridSearch(read_repo=repo, embedder=embedder).execute(
+                query=q, limit=limit, offset=offset, scope=scope, library_branch_codes=library_codes
+            )
+            return _page_to_schema(page, mode=SearchMode.HYBRID)
+
+        if mode is SearchMode.SEMANTIC and embedder is not None:
+            page = await SemanticSearch(read_repo=repo, embedder=embedder).execute(
+                query=q, limit=limit, offset=offset, scope=scope, library_branch_codes=library_codes
+            )
+            return _page_to_schema(page, mode=SearchMode.SEMANTIC)
+
+        # keyword, or semantic/hybrid requested without an embedder → fall back.
+        page = await repo.search(
             query=q, limit=limit, offset=offset, scope=scope, library_branch_codes=library_codes
         )
-        return _page_to_schema(page, mode=SearchMode.HYBRID)
-
-    if mode is SearchMode.SEMANTIC and embedder is not None:
-        page = await SemanticSearch(read_repo=repo, embedder=embedder).execute(
-            query=q, limit=limit, offset=offset, scope=scope, library_branch_codes=library_codes
-        )
-        return _page_to_schema(page, mode=SearchMode.SEMANTIC)
-
-    # keyword, or semantic/hybrid requested without an embedder → fall back.
-    page = await repo.search(
-        query=q, limit=limit, offset=offset, scope=scope, library_branch_codes=library_codes
-    )
-    return _page_to_schema(page, mode=SearchMode.KEYWORD)
+        return _page_to_schema(page, mode=SearchMode.KEYWORD)
+    finally:
+        response.headers["Server-Timing"] = timing.header(total=True)
 
 
 @router.get(
