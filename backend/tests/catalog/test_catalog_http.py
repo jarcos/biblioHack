@@ -26,6 +26,7 @@ from testcontainers.postgres import PostgresContainer
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from httpx import Response
     from sqlalchemy.ext.asyncio import AsyncSession
 
 from bibliohack.catalog.application.dto import RewrittenQuery
@@ -403,6 +404,25 @@ async def test_rewrite_false_forces_literal_search(rewrite_client: AsyncClient) 
     body = r.json()
     # No rewrite applied → literal FTS, which won't match this phrase as a whole.
     assert body["rewritten"] is None
+    # The literal path is timed too: no rewrite step, just the database.
+    assert _timed_steps(r) == [
+        "prep",
+        "db",
+        "total",
+    ]
+
+
+async def test_rewrite_reports_the_llm_step_in_server_timing(
+    rewrite_client: AsyncClient,
+) -> None:
+    r = await rewrite_client.get("/catalog/search", params={"q": "lo último de García Márquez"})
+    assert r.status_code == 200
+    assert _timed_steps(r) == [
+        "prep",
+        "rewrite",
+        "db",
+        "total",
+    ]
 
 
 async def test_rewrite_zero_results_falls_back_to_literal(rewrite_client: AsyncClient) -> None:
@@ -508,6 +528,35 @@ async def test_semantic_search_ranks_by_cosine_distance(semantic_client: AsyncCl
     titns = [item["titn"] for item in body["items"]]
     # Query points at axis 0: record 1 (exact) before 2 (near) before 3 (far).
     assert titns[:3] == [1, 2, 3]
+
+
+def _timed_steps(r: Response) -> list[str]:
+    """Step names of a response's `Server-Timing` header, in order."""
+    return [part.split(";")[0] for part in r.headers["server-timing"].split(", ")]
+
+
+async def test_semantic_search_reports_its_steps_in_server_timing(
+    semantic_client: AsyncClient,
+) -> None:
+    r = await semantic_client.get(
+        "/catalog/search", params={"q": "novela de amor", "mode": "semantic", "scope": "all"}
+    )
+    assert r.status_code == 200
+    assert _timed_steps(r) == ["prep", "embed", "db", "total"]
+
+
+@pytest.mark.parametrize("mode", ["semantic", "hybrid"])
+async def test_literal_vector_search_is_timed_too(semantic_client: AsyncClient, mode: str) -> None:
+    """rewrite=false skips the rewrite use case; semantic and hybrid run directly."""
+    r = await semantic_client.get(
+        "/catalog/search",
+        params={"q": "novela de amor", "mode": mode, "scope": "all", "rewrite": "false"},
+    )
+    assert r.status_code == 200
+    assert r.json()["mode"] == mode
+    assert r.json()["items"][0]["titn"] == 1
+    assert _timed_steps(r)[:2] == ["prep", "embed"]
+    assert _timed_steps(r)[-1] == "total"
 
 
 async def test_semantic_search_falls_back_to_keyword_without_embedder(
