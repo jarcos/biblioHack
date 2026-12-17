@@ -215,16 +215,31 @@ def rate_limit(scope: str, *, limit: int, window_seconds: int) -> Callable[..., 
     return dependency
 
 
+# One embedder per process and configuration: its HTTP connection and its
+# recent-query cache are what make a repeated or follow-up search cheap.
+_EMBEDDERS: dict[tuple[str, ...], Embedder | None] = {}
+
+
 def get_embedder(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Embedder | None:
     """FastAPI dependency: the query embedder, or None if none is configured.
 
     None (no credential for `EMBEDDING_PROVIDER`) makes semantic search degrade
-    to keyword search at the router. Built per request: construction is
-    config only, no network.
+    to keyword search at the router. Built once per configuration and kept:
+    construction is config only, no network.
     """
-    return build_embedder(settings)
+    key = (
+        settings.embedding_provider,
+        settings.openrouter_api_key,
+        settings.openrouter_base_url,
+        settings.openrouter_embedding_model,
+        settings.huggingface_api_token,
+        settings.huggingface_embedding_endpoint,
+    )
+    if key not in _EMBEDDERS:
+        _EMBEDDERS[key] = build_embedder(settings)
+    return _EMBEDDERS[key]
 
 
 def get_query_rewriter(
