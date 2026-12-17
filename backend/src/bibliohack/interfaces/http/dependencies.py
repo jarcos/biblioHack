@@ -229,6 +229,8 @@ def get_embedder(
     to keyword search at the router. Built once per configuration and kept:
     construction is config only, no network.
     """
+    if not settings.semantic_search_enabled:
+        return None
     key = (
         settings.embedding_provider,
         settings.openrouter_api_key,
@@ -252,7 +254,7 @@ def get_query_rewriter(
     real one is time-boxed and cached, and shared by the whole process so its
     cache outlives a request.
     """
-    if not settings.openrouter_api_key:
+    if not settings.semantic_search_enabled or not settings.openrouter_api_key:
         return NullQueryRewriter()
     return _query_rewriter_for(
         settings.openrouter_api_key,

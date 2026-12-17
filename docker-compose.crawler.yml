@@ -122,6 +122,9 @@ services:
     # no CPU CFS scheduler, so quota-based limits fail at container create
     # ("NanoCPUs can not be set"). Same seccomp-era kernel gotcha as below.
     cpuset: "0,1"
+    # Memory ceiling (hibernation work, 2026-12-18): Firefox + 1 GB of shm. A
+    # safety net, not a tuned figure; size it from `docker stats`.
+    mem_limit: 4g
     # Firefox needs far more shared memory than Docker's 64MB default.
     shm_size: "1gb"
     # The NAS runs an old (4.4) kernel; relax seccomp so the browser's

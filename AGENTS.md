@@ -192,6 +192,14 @@ easy to break:
   main stack, so compose lists every other container (api, db, frontend…) as
   an "orphan" in its warning. With the flag, it would delete them all.
 
+- **Hibernation: a push must not wake a paused system.** While the NAS holds
+  `/volume1/docker/bibliohack/.hibernating`, deploys layer
+  `docker-compose.hibernate.yml` (via `infra/deploy/compose.sh`). Never run
+  `docker compose -f docker-compose.prod.yml up` by hand in that state; use
+  `make wake`. Procedure and decisions: `docs/ops/hibernation-runbook.md`.
+  Every service in the compose files needs a `mem_limit` (a test enforces it);
+  CPU limits use `cpuset`, never `cpus:` (4.4 kernel, no CFS).
+
 - **Index DDL on a table the crawler writes runs CONCURRENTLY, in an
   autocommit block.** On 2026-12-12 migration `0025` (CREATE INDEX, then DROP
   INDEX, in Alembic's single transaction) died on deploy with `deadlock
