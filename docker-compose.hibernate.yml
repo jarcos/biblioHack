@@ -1,0 +1,73 @@
+# ───────────────────────────────────────────────────────────────
+# biblioHack — HIBERNATION overlay (project paused, web still readable).
+#
+# Layered over docker-compose.prod.yml:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.hibernate.yml up -d
+# Never by hand: `make hibernate` / `make wake` (infra/deploy/hibernate.sh,
+# wake.sh) apply it, and while the marker file `.hibernating` exists, CI's
+# deploy applies it too (infra/deploy/compose.sh) so a push cannot wake the
+# system by accident. Runbook: docs/ops/hibernation-runbook.md.
+#
+# What it does: keeps Postgres + redis + api + frontend, with the least memory
+# that still serves browse / keyword search / the book page; takes the paid
+# OpenRouter paths out of the API; tells the web the data is frozen; and parks
+# minio and the import worker (nothing reads them while paused).
+#
+# CPU: `cpuset`, never `cpus:` — the NAS's 4.4 kernel has no CFS quota, so
+# `cpus:` fails at container create ("NanoCPUs can not be set").
+# Memory: `mem_limit` works on that kernel. Every service of
+# docker-compose.prod.yml MUST appear here with a mem_limit (a test enforces it).
+# ───────────────────────────────────────────────────────────────
+
+services:
+  postgres:
+    # 1 GB instead of 4 GB. Keyword search, browse (facet cubes live in the API
+    # process) and a book page read little; the hot set the semantic KNN needs
+    # (HNSW 1.6 GB + copy state 1 GB) is NOT kept: semantic search is off while
+    # frozen. Cost: the first reads after waking come from disk; `wake.sh`
+    # prewarms the real 4 GB before the crawler starts.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=30
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - shared_preload_libraries=timescaledb,pg_prewarm
+      - -c
+      - pg_prewarm.autoprewarm=on
+    shm_size: 512mb # no index builds while paused
+    mem_limit: 2g
+    cpuset: "0,1"
+  redis:
+    mem_limit: 96m
+    cpuset: "0"
+  api:
+    environment:
+      FROZEN_SINCE: ${FROZEN_SINCE:?set by infra/deploy/compose.sh from .hibernating}
+      SEMANTIC_SEARCH_ENABLED: "false"
+      # The uvicorn CMD runs ONE worker already (infra/backend.Dockerfile).
+      OTEL_TRACES_EXPORTER: none
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+    mem_limit: 768m
+    cpuset: "0,1"
+  frontend:
+    mem_limit: 256m
+    cpuset: "0"
+  # Parked: a profile nobody activates keeps `up` from starting them, and
+  # restart "no" keeps a NAS reboot from doing it. hibernate.sh stops them.
+  import-worker:
+    profiles: ["hibernated-off"]
+    restart: "no"
+    mem_limit: 256m
+  minio:
+    profiles: ["hibernated-off"]
+    restart: "no"
+    mem_limit: 512m

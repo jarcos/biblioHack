@@ -39,6 +39,10 @@ services:
     # completo, un indice menos, y ni un aviso: exactamente el tipo de fallo
     # silencioso que solo aparece si ensayas la restauracion.
     shm_size: 2gb
+    # Techo de memoria (hibernacion, 18-12-2026): holgado a proposito. Cubre
+    # shared_buffers 4 GB + shm 2 GB + backends; es una red de seguridad, no un
+    # ajuste fino. Calibrar con `docker stats` (docs/ops/hibernation-runbook.md).
+    mem_limit: 8g
     # Memoria de Postgres (12-12-2026). Con los 128 MB por defecto, el indice
     # vectorial (HNSW, 4,8 GB) vivia solo en la cache del sistema, y el relleno
     # de la migracion 0026 lo saco de alli: cada busqueda semantica nueva leia
@@ -123,6 +127,7 @@ services:
     image: redis:7-alpine
     container_name: bibliohack-redis
     restart: unless-stopped
+    mem_limit: 128m
     command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     networks:
       - bibliohack
@@ -141,6 +146,7 @@ services:
       network: host
     container_name: bibliohack-api
     restart: unless-stopped
+    mem_limit: 2g
     environment:
       APP_ENV: production
       # Construye los cubos de facetas al arrancar: sin esto, el primer
@@ -218,6 +224,7 @@ services:
       network: host # build RUN steps need host DNS (see api note)
     container_name: bibliohack-import-worker
     restart: unless-stopped
+    mem_limit: 512m
     command:
       [
         "dramatiq",
@@ -258,6 +265,7 @@ services:
         PUBLIC_UMAMI_WEBSITE_ID: be1f187c-3f02-4231-8afa-3fccf81c6724
     container_name: bibliohack-frontend
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       PUBLIC_API_BASE_URL: https://biblio.josearcos.me
     depends_on:
@@ -272,6 +280,7 @@ services:
     image: minio/minio:latest
     container_name: bibliohack-minio
     restart: unless-stopped
+    mem_limit: 1g
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}

@@ -150,6 +150,23 @@ frontend-run: ## Run the Astro dev server.
 	cd frontend && pnpm dev
 
 # ────────────────────────────────────────────────────────────
+# Hibernation (docs/ops/hibernation-runbook.md) — runs ON THE NAS over ssh.
+# The scripts ship with every deploy, so deploy first. Always rehearse:
+#   make hibernate ARGS=--dry-run        make wake ARGS=--dry-run
+# ────────────────────────────────────────────────────────────
+
+NAS ?= nas-deploy
+NAS_DIR ?= /volume1/docker/bibliohack
+
+.PHONY: hibernate
+hibernate: ## Slow down: back up, stop the crawler cleanly, shrink the stack (ARGS="--dry-run" | "--since YYYY-MM-DD").
+	ssh $(NAS) "cd $(NAS_DIR) && sh infra/deploy/hibernate.sh $(ARGS)"
+
+.PHONY: wake
+wake: ## Wake up: restore the stack, check schema, restart the crawler staggered (ARGS="--dry-run").
+	ssh $(NAS) "cd $(NAS_DIR) && sh infra/deploy/wake.sh $(ARGS)"
+
+# ────────────────────────────────────────────────────────────
 # Docs (Markdown is canonical; docs/site/*.html is generated)
 # ────────────────────────────────────────────────────────────
 

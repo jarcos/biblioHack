@@ -16,8 +16,8 @@
 # for the crawler rebuild.
 set -eu
 
-DOCKER=/usr/local/bin/docker
-DC="$DOCKER compose -f docker-compose.prod.yml"
+# DOCKER and DC (with the hibernation overlay while `.hibernating` exists).
+. "$(dirname "$0")/compose.sh"
 ONLINE=bibliohack-migrate-online
 
 $DC exec -T api bibliohack ops migrate --phase blocking

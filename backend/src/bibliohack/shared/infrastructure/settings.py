@@ -7,6 +7,7 @@ override.
 
 from __future__ import annotations
 
+from datetime import date  # noqa: TC003 - pydantic resolves the annotation at runtime
 from functools import lru_cache
 from typing import Literal
 
@@ -42,6 +43,14 @@ class Settings(BaseSettings):
     # after a deploy doesn't wait 20-38 s for «solo disponibles». On in prod
     # (docker-compose.prod.yml); off elsewhere so tests and dev don't scan.
     warm_facet_cubes_on_startup: bool = False
+
+    # ───── Hibernation (docs/ops/hibernation-runbook.md) ─────
+    # Set while the project is paused (crawler off): the web shows «datos
+    # congelados desde <fecha>» because availability stops being reliable.
+    frozen_since: date | None = None
+    # False cuts every OpenRouter / hosted-embedding call: semantic search
+    # degrades to keyword search and recommendations write no LLM rationales.
+    semantic_search_enabled: bool = True
 
     # ───── Redis ─────
     redis_url: str = "redis://localhost:6379/0"

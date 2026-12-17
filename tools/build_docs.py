@@ -37,6 +37,7 @@ PAGES: list[tuple[pathlib.Path, str, str, bool]] = [
     (DESIGN / "m7-backlist-crawl.md", "m7-backlist-crawl.html", "M7 Backlist Crawl", False),
     (DESIGN / "library-aware-availability.md", "library-aware-availability.html", "Library-aware Availability", False),
     (DESIGN / "chat-recommendations.md", "chat-recommendations.html", "Chat & Recommendations", False),
+    (ROOT / "docs" / "ops" / "hibernation-runbook.md", "hibernation-runbook.html", "Hibernation Runbook", False),
     (SRC / "pending-and-ops.md", "pending-and-ops.html", "Pending & Operations", False),
     (SRC / "kanban.md", "kanban.html", "Kanban", True),
 ]

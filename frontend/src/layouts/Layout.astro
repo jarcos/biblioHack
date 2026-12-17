@@ -4,6 +4,7 @@ import "../styles/global.css";
 import Container from "@/components/ui/container.astro";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UserMenu } from "@/components/UserMenu";
+import { FrozenNotice } from "@/components/FrozenNotice";
 import { umamiScript } from "@infrastructure/analytics/umami";
 
 interface Props {
@@ -94,6 +95,8 @@ const currentPath = Astro.url.pathname.replace(/\/$/, "") || "/";
         </div>
       </Container>
     </header>
+
+    <FrozenNotice apiBaseUrl={apiBaseUrl} client:only="react" />
 
     <main class="flex-1 py-12 pb-20">
       <Container>

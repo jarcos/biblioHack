@@ -83,7 +83,7 @@ async def get_caller_branch_codes(
 def get_rationale_writer(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> RationaleWriter:
-    if not settings.openrouter_api_key:
+    if not settings.semantic_search_enabled or not settings.openrouter_api_key:
         return NullRationaleWriter()
     return OpenRouterRationaleWriter(
         api_key=settings.openrouter_api_key,
@@ -96,7 +96,7 @@ def get_cold_start_classifier(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ColdStartClassifier:
     """The LLM cold-start classifier (§8.3.3), or a Null one without a key."""
-    if not settings.openrouter_api_key:
+    if not settings.semantic_search_enabled or not settings.openrouter_api_key:
         return NullColdStartClassifier()
     return OpenRouterColdStartClassifier(
         api_key=settings.openrouter_api_key,

@@ -91,3 +91,5 @@ backend/asyncio
 # sentinel files are dev-only artefacts.
 scripts/*.log
 scripts/*.done
+.hibernation/
+.hibernating
