@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from sqlalchemy import Select, func, select, text
+from sqlalchemy import Double, Select, column, func, select, text, values
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import selectinload
 
 from bibliohack.availability.domain.status import AvailabilityStatus
@@ -489,14 +490,30 @@ class PostgresCatalogReadRepository:
         nearest_q = self._apply_library_scope(
             self._apply_scope(nearest_q, scope), library_branch_codes
         )
-        nearest = nearest_q.order_by(distance.asc()).limit(self._knn_pool).subquery("nearest")
+        pool_q = nearest_q.order_by(distance.asc()).limit(self._knn_pool)
         # Scope filters apply after the walk has collected `hnsw.ef_search`
         # candidates; the iterative scan keeps walking until the pool is full.
         await self._session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
 
-        total = (
-            await self._session.execute(select(func.count()).select_from(nearest))
-        ).scalar_one()
+        # One walk of the index: the pool (at most `knn_pool` id/distance pairs)
+        # comes back to the process, which counts it and hands it to the page
+        # query as a VALUES list. Counting and paging as two statements over
+        # the same subquery repeated the walk (0.9-1.3 s cold, twice).
+        pool = [(row.id, float(row.distance)) for row in await self._session.execute(pool_q)]
+        total = len(pool)
+        if not pool:
+            return SearchPage(
+                query=query, items=(), total=0, limit=capped_limit, offset=capped_offset
+            )
+        nearest = (
+            values(
+                column("id", PG_UUID),
+                column("distance", Double),
+                name="nearest",
+            )
+            .data(pool)
+            .alias("nearest")
+        )
 
         # D16: cosine distance drives ordering; relevance only breaks ties.
         page_stmt = (
@@ -520,7 +537,7 @@ class PostgresCatalogReadRepository:
         return SearchPage(
             query=query,
             items=items,
-            total=int(total),
+            total=total,
             limit=capped_limit,
             offset=capped_offset,
         )

@@ -862,3 +862,27 @@ async def test_read_side_reflects_latest_availability(
     assert found.status_code == 200
     item = next(i for i in found.json()["items"] if i["titn"] == 1)
     assert item["available_count"] == 1
+
+
+async def test_semantic_search_walks_the_hnsw_index_once(semantic_client: AsyncClient) -> None:
+    """Launch blocker md-1: the pool was counted and then paged through two
+    separate statements, each repeating the KNN (0.9-1.3 s cold, twice).
+    One request must run one nearest-neighbour statement."""
+    knn: list[str] = []
+
+    def _grab(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        if "<=>" in statement:
+            knn.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await semantic_client.get(
+            "/catalog/search",
+            params={"q": "novela de amor", "mode": "semantic", "scope": "all", "rewrite": "false"},
+        )
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert r.status_code == 200, r.text
+    assert [i["titn"] for i in r.json()["items"]][:3] == [1, 2, 3]
+    assert r.json()["total"] == 3
+    assert len(knn) == 1, knn
