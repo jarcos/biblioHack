@@ -97,3 +97,84 @@ def test_a_zero_vector_stays_finite() -> None:
     respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([0.0, 0.0])))
 
     assert _embedder().embed_query("a") == [0.0, 0.0]
+
+
+@respx.mock
+def test_a_repeated_query_is_embedded_once() -> None:
+    """Measured on the NAS 2026-12-18: a query costs ~0.4-1 s at the provider,
+    and a repeated one paid it again."""
+    route = respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([1.0, 0.0])))
+    embedder = _embedder()
+
+    first = embedder.embed_query("novela de amor")
+    second = embedder.embed_query("  novela de amor ")
+
+    assert route.call_count == 1
+    assert first == second
+
+
+@respx.mock
+def test_different_queries_are_each_embedded() -> None:
+    route = respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([1.0, 0.0])))
+    embedder = _embedder()
+
+    embedder.embed_query("novela de amor")
+    embedder.embed_query("novela negra")
+
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_a_failed_query_is_not_cached() -> None:
+    route = respx.post(_EP).mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=_payload([1.0, 0.0]))]
+    )
+    embedder = _embedder()
+
+    with pytest.raises(httpx.HTTPStatusError):
+        embedder.embed_query("novela")
+    assert embedder.embed_query("novela") == pytest.approx([1.0, 0.0])
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_a_caller_mutating_its_vector_does_not_poison_the_cache() -> None:
+    respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([1.0, 0.0])))
+    embedder = _embedder()
+
+    embedder.embed_query("novela").append(99.0)
+
+    assert embedder.embed_query("novela") == pytest.approx([1.0, 0.0])
+
+
+@respx.mock
+def test_the_oldest_query_is_evicted_beyond_the_cache_size() -> None:
+    route = respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([1.0, 0.0])))
+    embedder = OpenRouterEmbedder(api_key="tok", base_url=_BASE, query_cache_size=2)
+
+    for q in ("a", "b", "c", "a"):
+        embedder.embed_query(q)
+
+    assert route.call_count == 4
+
+
+@respx.mock
+def test_one_http_client_serves_every_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client per call paid a TLS handshake each time: 0.55 s median against
+    0.34 s with one kept open (NAS, 2026-12-18)."""
+    respx.post(_EP).mock(return_value=httpx.Response(200, json=_payload([1.0])))
+    built: list[int] = []
+    real = httpx.Client
+
+    def _counting(*args: object, **kwargs: object) -> httpx.Client:
+        built.append(1)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "Client", _counting)
+    embedder = _embedder()
+
+    embedder.embed_documents(["a"])
+    embedder.embed_documents(["b"])
+    embedder.embed_query("c")
+
+    assert len(built) == 1
