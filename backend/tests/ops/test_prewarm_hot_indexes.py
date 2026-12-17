@@ -36,6 +36,14 @@ def test_the_vector_index_is_hot() -> None:
     assert "ix_bibrec_embedding_hnsw" not in HOT_INDEXES
 
 
+def test_the_catalogue_heap_is_hot() -> None:
+    """The KNN filters its ~600 candidates by audience and form, a heap read
+    each. EXPLAIN (ANALYZE, BUFFERS) on the NAS, 2026-12-17: cold, 4,624 reads
+    and 2.95 s; hot, 92 ms. The heap was 0.6 % resident while the float
+    embeddings' TOAST held 2.8 GB of shared_buffers."""
+    assert "bibliographic_records" in HOT_INDEXES
+
+
 def test_the_latest_copy_status_is_hot() -> None:
     """Every result page probes it per copy (2026-12-13: 491 probes at 3.3 ms
     each from disk, 1.7 s of a semantic search, the day after 0026 wrote it)."""
