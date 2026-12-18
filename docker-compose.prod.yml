@@ -40,9 +40,10 @@ services:
     # silencioso que solo aparece si ensayas la restauracion.
     shm_size: 2gb
     # Techo de memoria (hibernacion, 18-12-2026): holgado a proposito. Cubre
-    # shared_buffers 4 GB + shm 2 GB + backends; es una red de seguridad, no un
+    # shared_buffers 6 GB + shm 2 GB + backends; es una red de seguridad, no un
     # ajuste fino. Calibrar con `docker stats` (docs/ops/hibernation-runbook.md).
-    mem_limit: 8g
+    # 8 -> 10 GB al subir shared_buffers a 6 (18-12-2026; el NAS tiene 20 GB).
+    mem_limit: 10g
     # Memoria de Postgres (12-12-2026). Con los 128 MB por defecto, el indice
     # vectorial (HNSW, 4,8 GB) vivia solo en la cache del sistema, y el relleno
     # de la migracion 0026 lo saco de alli: cada busqueda semantica nueva leia
@@ -52,16 +53,20 @@ services:
     # (1,6 GB) y, con el estado de copias (1 GB), cabe entero; el deploy lo carga
     # en shared_buffers (`bibliohack ops prewarm`, migrate.sh). En la cache del
     # sistema no aguantaba: una copia por SMB al NAS lo echaba en minutos.
+    # 18-12-2026: 6 GB. Con el heap de bibliographic_records (1,2 GB, que la KNN
+    # lee por candidato para el filtro de alcance) lo caliente suma 4,5 GB y en
+    # 4 GB se pisaba solo: el indice quedaba al 40 % y la KNN en 0,8-1,8 s
+    # (92 ms con todo residente).
     # `-c` gana a postgresql.conf, que vive en el volumen de datos.
     command:
       - postgres
       - -c
-      - shared_buffers=4GB
+      - shared_buffers=6GB
       - -c
       - shared_preload_libraries=timescaledb,pg_prewarm
       - -c
       - pg_prewarm.autoprewarm=on
-    # Apagado rapido (SIGINT) y tiempo para escribir 4 GB de buffers antes del
+    # Apagado rapido (SIGINT) y tiempo para escribir 6 GB de buffers antes del
     # SIGKILL; con los 10 s por defecto un reinicio podia acabar en recuperacion.
     stop_signal: SIGINT
     stop_grace_period: 2m
@@ -152,6 +157,9 @@ services:
       # Construye los cubos de facetas al arrancar: sin esto, el primer
       # «solo disponibles» tras cada deploy esperaba 20-38 s.
       WARM_FACET_CUBES_ON_STARTUP: "true"
+      # El deploy tambien precarga el heap del catalogo (1,2 GB): cabe desde
+      # que shared_buffers son 6 GB; con 4 desalojaba el indice vectorial.
+      PREWARM_CATALOGUE_HEAP: "true"
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
       DATABASE_URL_SYNC: postgresql+psycopg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
       REDIS_URL: redis://redis:6379/0
