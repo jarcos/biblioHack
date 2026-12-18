@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from bibliohack.catalog.infrastructure.postgres.models import (
     BibliographicRecordModel,
@@ -87,6 +87,7 @@ class PostgresEmbeddingRepository:
             select(BibliographicRecordModel)
             .where(BibliographicRecordModel.embedding.is_not(None))
             .options(
+                undefer(BibliographicRecordModel.embedding),
                 selectinload(BibliographicRecordModel.contributors),
                 selectinload(BibliographicRecordModel.subjects),
             )
