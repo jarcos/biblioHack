@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from sqlalchemy import delete, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from bibliohack.catalog.domain.literary_profile import (
     default_scope_audiences,
@@ -296,7 +296,10 @@ class PostgresCandidateRetriever:
                     BibliographicRecordModel.id.in_(profile_ids),
                     BibliographicRecordModel.embedding.is_not(None),
                 )
-                .options(selectinload(BibliographicRecordModel.contributors))
+                .options(
+                    undefer(BibliographicRecordModel.embedding),
+                    selectinload(BibliographicRecordModel.contributors),
+                )
             )
         ).scalars()
         anchor_rows = list(anchors)

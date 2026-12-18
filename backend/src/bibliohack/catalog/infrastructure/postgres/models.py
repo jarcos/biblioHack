@@ -93,7 +93,11 @@ class BibliographicRecordModel(Base):
 
     # BGE-M3 dense embedding (1024-d) for semantic search / "more like this".
     # NULL until the embedder processes the record (off the OPAC path).
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
+    # Deferred: 4 KB of TOAST per row that no page of results needs, and
+    # reading it cold from the NAS disk (and evicting the HNSW index from
+    # shared_buffers) is what made new semantic searches slow. Code that
+    # wants the vector selects the column or uses `undefer`.
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), deferred=True)
 
     # Catalogue relevance (Phase R) lives in its own narrow table,
     # `record_relevance` (RecordRelevanceModel below), not on this row: every

@@ -886,3 +886,33 @@ async def test_semantic_search_walks_the_hnsw_index_once(semantic_client: AsyncC
     assert [i["titn"] for i in r.json()["items"]][:3] == [1, 2, 3]
     assert r.json()["total"] == 3
     assert len(knn) == 1, knn
+
+
+async def test_semantic_search_page_does_not_read_the_stored_vectors(
+    semantic_client: AsyncClient,
+) -> None:
+    """Launch blocker md-1: the page query loaded whole records, vector included.
+    That is 4 KB of TOAST per row, cold from disk on the NAS, and it pushed the
+    HNSW index out of shared_buffers. The page needs no stored vector."""
+    selects: list[str] = []
+
+    def _grab(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        # The KNN walk names the column in its distance; it does not fetch it.
+        if (
+            statement.lstrip().upper().startswith("SELECT")
+            and "FROM bibliographic_records" in statement
+            and "<=>" not in statement.split(" FROM ")[0]
+        ):
+            selects.append(statement.split(" FROM ")[0])
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await semantic_client.get(
+            "/catalog/search",
+            params={"q": "novela de amor", "mode": "semantic", "scope": "all", "rewrite": "false"},
+        )
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert r.status_code == 200, r.text
+    assert selects, "expected the page query to be captured"
+    assert not [s for s in selects if "bibliographic_records.embedding" in s], selects
