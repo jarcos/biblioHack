@@ -38,8 +38,8 @@ def test_every_request_shares_one_cached_rewriter() -> None:
     assert get_query_rewriter(settings) is first
 
 
-def test_a_search_waits_at_most_a_second_and_a_half_for_the_rewrite() -> None:
-    assert Settings().query_rewrite_budget_seconds == 1.5
+def test_a_search_waits_at_most_a_second_for_the_rewrite() -> None:
+    assert Settings().query_rewrite_budget_seconds == 1.0
 
 
 def test_the_rewrite_runs_on_its_own_fast_model_not_the_free_one(

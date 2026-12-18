@@ -46,7 +46,10 @@ class SemanticSearch:
         offset: int = 0,
         scope: SearchScope = SearchScope.LITERARY,
         library_branch_codes: list[str] | None = None,
+        query_vector: list[float] | None = None,
     ) -> SearchPage:
+        """`query_vector` is the embedding of `query` when the caller already
+        has it (it was computed while another step ran); else it is embedded here."""
         from bibliohack.catalog.application.dto import SearchPage
 
         cleaned = query.strip()
@@ -54,8 +57,10 @@ class SemanticSearch:
             return SearchPage(query=query, items=(), total=0, limit=limit, offset=offset)
 
         try:
-            # Blocking HTTPS call to the provider — keep it off the event loop.
-            vector = await asyncio.to_thread(self._embedder.embed_query, cleaned)
+            vector = query_vector
+            if vector is None:
+                # Blocking HTTPS call to the provider — keep it off the event loop.
+                vector = await asyncio.to_thread(self._embedder.embed_query, cleaned)
         except Exception as exc:  # degrade to keyword — never 500 a search
             structlog.get_logger().warning(
                 "semantic_search.embedding_failed_degrading_to_keyword",
