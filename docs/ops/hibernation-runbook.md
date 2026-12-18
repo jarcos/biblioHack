@@ -69,6 +69,17 @@ Latency from outside right after slow down (cold `shared_buffers`, then warm):
 | `/catalog/search?mode=semantic` | 0.6 s, `mode: "keyword"` (fallback works) | — |
 | `/browse` (page) | 0.25 s | — |
 
+Settled measurement, ~3.5 h later (2026-12-18): bibliohack containers 0.9 % CPU
+(−95 %) and 1.71 GiB (−74 %); NAS load average 3.17/2.73/3.04 → 1.30/1.11/1.09
+(−58 %); host `available` memory 6.5 → 10.6 GB. Warm latency with 1 GB of
+`shared_buffers`: browse ≈ 1.0 s, keyword search 1.7–2.1 s (it was 0.1–0.25 s and
+0.1–0.8 s awake), i.e. browse is **no longer under 1 s** while hibernated.
+
+**Decision (José, 2026-12-18): keep `shared_buffers=1GB`.** The CPU saving does not
+depend on it; 2 GB would give back some of the speed for little RAM, and stays
+available as a one-line change in `docker-compose.hibernate.yml` if the slower
+reads ever matter. Waking restores 4 GB.
+
 Reading the numbers: the CPU target (> 80 %) is met; RAM is freed except
 Postgres, which sits at 1.5 GiB of its 2 GiB ceiling — mostly page cache, but
 watch for OOM restarts and raise the ceiling if they appear. Cold reads right
