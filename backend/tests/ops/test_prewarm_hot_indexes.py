@@ -13,6 +13,7 @@ import pytest
 from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
     HOT_INDEXES,
     PrewarmHotIndexes,
+    hot_relations,
 )
 
 
@@ -36,12 +37,23 @@ def test_the_vector_index_is_hot() -> None:
     assert "ix_bibrec_embedding_hnsw" not in HOT_INDEXES
 
 
-def test_the_catalogue_heap_is_hot() -> None:
-    """The KNN filters its ~600 candidates by audience and form, a heap read
-    each. EXPLAIN (ANALYZE, BUFFERS) on the NAS, 2026-12-17: cold, 4,624 reads
-    and 2.95 s; hot, 92 ms. The heap was 0.6 % resident while the float
-    embeddings' TOAST held 2.8 GB of shared_buffers."""
-    assert "bibliographic_records" in HOT_INDEXES
+def test_the_catalogue_heap_is_not_hot_by_default() -> None:
+    """Measured on the NAS, 2026-12-18: index 2.2 GB + heap 1.2 GB + the copy
+    status 1.0 GB is 4.5 GB, and shared_buffers is 4 GB. Prewarming the heap
+    left the vector index 40 % resident and the KNN at 0.8-1.8 s (3-8k reads),
+    worse than without it. It joins only when shared_buffers has the room."""
+    assert "bibliographic_records" not in HOT_INDEXES
+
+
+def test_the_heap_follows_the_indexes_when_asked() -> None:
+    relations = hot_relations(include_catalogue_heap=True)
+
+    assert relations[: len(HOT_INDEXES)] == HOT_INDEXES
+    assert relations[-1] == "bibliographic_records"
+
+
+def test_the_default_relations_are_the_hot_indexes() -> None:
+    assert hot_relations() == HOT_INDEXES
 
 
 def test_the_latest_copy_status_is_hot() -> None:

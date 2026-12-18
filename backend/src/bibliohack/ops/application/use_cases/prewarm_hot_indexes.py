@@ -22,15 +22,23 @@ if TYPE_CHECKING:
 HOT_INDEXES: tuple[str, ...] = (
     # Half precision (0028): every KNN walks it (knn_sql.py).
     "ix_bibrec_embedding_hnsw_half",
-    # The KNN reads one heap tuple per candidate to apply the scope filter
-    # (audience, literary_form): 1.2 GB without the TOAST. 4,624 cold reads
-    # in 2.95 s, 92 ms hot (EXPLAIN on the NAS, 2026-12-17).
-    "bibliographic_records",
     # Probed once per copy on every result page; written whole by 0026, so
     # cold after it (3.3 ms per probe from disk, 2026-12-13). ~1 GB together.
     "copy_latest_status",
     "pk_copy_latest_status",
 )
+
+# The KNN reads one heap tuple per candidate to apply the scope filter
+# (audience, literary_form): 1.2 GB without the TOAST. Cold, 4,624 reads and
+# 2.95 s; hot, 92 ms (EXPLAIN on the NAS, 2026-12-17). But the hot set is then
+# 4.5 GB against 4 GB of shared_buffers, and the vector index is the one that
+# loses (40 % resident, KNN 0.8-1.8 s, 2026-12-18). Opt in once there is room.
+CATALOGUE_HEAP = "bibliographic_records"
+
+
+def hot_relations(*, include_catalogue_heap: bool = False) -> tuple[str, ...]:
+    return (*HOT_INDEXES, CATALOGUE_HEAP) if include_catalogue_heap else HOT_INDEXES
+
 
 _BLOCK_BYTES = 8192
 
