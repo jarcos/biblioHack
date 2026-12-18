@@ -6,6 +6,9 @@ routing, the zero-result fallback, and the cleaned-query free-text path.
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import pytest
 
 from bibliohack.catalog.application.dto import (
@@ -231,3 +234,111 @@ async def test_keyword_mode_keeps_rewriting_descriptive_queries() -> None:
     )
 
     assert rewriter.calls == 1
+
+
+# ── semantic mode: the original query is embedded while the LLM rewrites ──
+#
+# Launch blocker md-1. Rewrite (~1 s) and embedding (~0.4 s) used to run in a
+# row. The embedding of the literal query now starts with the rewrite, so a
+# rewrite that is slow, fails or only tidies the query costs nothing extra.
+
+
+class _SemanticRepo(_FakeRepo):
+    def __init__(self) -> None:
+        super().__init__(browse_items=())
+        self.semantic_kwargs: dict[str, object] | None = None
+
+    async def semantic_search(self, **kwargs: object) -> SearchPage:
+        self.semantic_kwargs = kwargs
+        return SearchPage(query=str(kwargs.get("query", "")), items=(), total=0, limit=20, offset=0)
+
+
+class _RecordingEmbedder:
+    dimensions = 3
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.texts: list[str] = []
+        self.started = threading.Event()
+        self._fail = fail
+
+    def embed_documents(self, texts: object) -> list[list[float]]:
+        raise NotImplementedError
+
+    def embed_query(self, text: str) -> list[float]:
+        self.texts.append(text)
+        self.started.set()
+        if self._fail:
+            msg = "provider down"
+            raise RuntimeError(msg)
+        return [1.0, 0.0, 0.0] if "cleaned" not in text else [0.0, 1.0, 0.0]
+
+
+class _GatedRewriter:
+    """Answers only once the embedder has started — proves they overlap."""
+
+    def __init__(self, embedder: _RecordingEmbedder, result: RewrittenQuery | None) -> None:
+        self._embedder = embedder
+        self._result = result
+        self.embedding_had_started = False
+
+    async def rewrite(self, query: str) -> RewrittenQuery | None:
+        for _ in range(100):
+            if self._embedder.started.is_set():
+                self.embedding_had_started = True
+                break
+            await asyncio.sleep(0.01)
+        return self._result
+
+
+async def test_semantic_mode_embeds_the_original_query_while_the_rewrite_runs() -> None:
+    repo, embedder = _SemanticRepo(), _RecordingEmbedder()
+    rewriter = _GatedRewriter(embedder, None)  # rewrite timed out
+
+    await RewriteAwareSearch(read_repo=repo, embedder=embedder, rewriter=rewriter).execute(
+        query="lo último de Javier Cercas sobre la guerra", mode="semantic"
+    )
+
+    assert rewriter.embedding_had_started is True
+    assert embedder.texts == ["lo último de Javier Cercas sobre la guerra"]  # one call, reused
+    assert repo.semantic_kwargs is not None
+    assert repo.semantic_kwargs["query_vector"] == [1.0, 0.0, 0.0]
+
+
+async def test_semantic_mode_embeds_the_cleaned_query_when_the_rewrite_tidies_it() -> None:
+    repo, embedder = _SemanticRepo(), _RecordingEmbedder()
+    rewriter = _GatedRewriter(embedder, RewrittenQuery(cleaned_query="cleaned guerra civil"))
+
+    await RewriteAwareSearch(read_repo=repo, embedder=embedder, rewriter=rewriter).execute(
+        query="lo último sobre la guerra civil", mode="semantic"
+    )
+
+    assert repo.semantic_kwargs is not None
+    assert repo.semantic_kwargs["query_vector"] == [0.0, 1.0, 0.0]
+    assert "cleaned guerra civil" in embedder.texts
+
+
+async def test_semantic_mode_still_degrades_when_the_early_embedding_fails() -> None:
+    repo, embedder = _SemanticRepo(), _RecordingEmbedder(fail=True)
+    rewriter = _GatedRewriter(embedder, None)
+
+    page, applied = await RewriteAwareSearch(
+        read_repo=repo, embedder=embedder, rewriter=rewriter
+    ).execute(query="lo último de Javier Cercas sobre la guerra", mode="semantic")
+
+    assert applied is None
+    assert repo.semantic_kwargs is None  # fell back to keyword
+    assert repo.search_kwargs is not None
+    assert page.total == 1
+
+
+async def test_a_structured_rewrite_does_not_wait_for_the_early_embedding() -> None:
+    repo, embedder = _SemanticRepo(), _RecordingEmbedder()
+    rewriter = _GatedRewriter(embedder, RewrittenQuery(author="Javier Cercas", sort="newest"))
+    repo._browse_items = (_summary(1, "El impostor"),)
+
+    _page, applied = await RewriteAwareSearch(
+        read_repo=repo, embedder=embedder, rewriter=rewriter
+    ).execute(query="lo último de Javier Cercas", mode="semantic")
+
+    assert applied is not None
+    assert repo.semantic_kwargs is None

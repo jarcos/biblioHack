@@ -22,8 +22,11 @@ show a revertible "showing results for…" chip.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import TYPE_CHECKING
+
+import structlog
 
 from bibliohack.catalog.application.use_cases.hybrid_search import HybridSearch
 from bibliohack.catalog.application.use_cases.semantic_search import SemanticSearch
@@ -176,8 +179,19 @@ class RewriteAwareSearch:
     ) -> tuple[SearchPage, RewrittenQuery | None]:
         rewritten: RewrittenQuery | None = None
         worth_it = should_rewrite(query) and (mode != "semantic" or asks_for_structure(query))
+        # The literal query is embedded while the LLM rewrites it (~1 s each in
+        # a row otherwise). A rewrite that is slow, fails or only tidies the
+        # query then costs nothing; a structured one just ignores the vector.
+        early: asyncio.Task[list[float] | None] | None = None
+        if worth_it and mode == "semantic" and self._embedder is not None and query.strip():
+            early = asyncio.create_task(self._embed_early(query.strip()))
         if worth_it:
-            rewritten = await self._rewriter.rewrite(query)
+            try:
+                rewritten = await self._rewriter.rewrite(query)
+            except BaseException:
+                if early is not None:
+                    early.cancel()
+                raise
 
         if rewritten is not None and rewritten.is_structured:
             page = await self._browse_as_search(
@@ -192,8 +206,15 @@ class RewriteAwareSearch:
         # else the original. A cleaned-only rewrite is applied silently (no
         # structured chip to show), so we report None as the applied intent.
         text = rewritten.cleaned_query if rewritten and rewritten.cleaned_query else query
+        query_vector: list[float] | None = None
+        if early is not None:
+            if text.strip() == query.strip():
+                query_vector = await early
+            else:
+                early.cancel()  # a different text: its vector is embedded on the spot
         page = await self._free_text_search(
             text,
+            query_vector=query_vector,
             mode=mode,
             limit=limit,
             offset=offset,
@@ -201,6 +222,18 @@ class RewriteAwareSearch:
             library_branch_codes=library_branch_codes,
         )
         return page, None
+
+    async def _embed_early(self, text: str) -> list[float] | None:
+        """Embed the literal query off the loop; None when the provider fails
+        (the semantic search then embeds again and degrades to keyword itself)."""
+        assert self._embedder is not None
+        try:
+            return await asyncio.to_thread(self._embedder.embed_query, text)
+        except Exception as exc:
+            structlog.get_logger().warning(
+                "rewrite_aware_search.early_embedding_failed", error_type=type(exc).__name__
+            )
+            return None
 
     async def _browse_as_search(
         self,
@@ -239,6 +272,7 @@ class RewriteAwareSearch:
         offset: int,
         scope: SearchScope,
         library_branch_codes: list[str] | None,
+        query_vector: list[float] | None = None,
     ) -> SearchPage:
         """The ordinary keyword / semantic / hybrid search (embedder-gated)."""
         if mode == "hybrid" and self._embedder is not None:
@@ -252,6 +286,7 @@ class RewriteAwareSearch:
         if mode == "semantic" and self._embedder is not None:
             return await SemanticSearch(read_repo=self._read_repo, embedder=self._embedder).execute(
                 query=text,
+                query_vector=query_vector,
                 limit=limit,
                 offset=offset,
                 scope=scope,

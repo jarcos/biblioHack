@@ -80,7 +80,9 @@ class Settings(BaseSettings):
     # The longest a search waits for the LLM query rewrite before it runs the
     # literal query. The free tier answers in 0.7-7 s (2026-12-13) and the
     # whole search has a 2 s target, so a slow rewrite is dropped, not waited on.
-    query_rewrite_budget_seconds: float = 1.5
+    # 1.0 s (md-1): the literal query is embedded meanwhile, so waiting longer
+    # only buys a rewrite that then needs a second embedding on top.
+    query_rewrite_budget_seconds: float = 1.0
     # The rewrite is the one LLM call a user waits on, so it gets a fast paid
     # model of its own (José's call, 2026-12-13): measured on prod queries,
     # Haiku 5.5 answered in a median 0.9 s and the free tier in 3-32 s. Its
