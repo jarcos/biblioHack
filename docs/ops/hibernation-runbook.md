@@ -49,17 +49,30 @@ ssh nas-deploy 'crontab -l; cat /volume1/docker/bibliohack/infra/crawler/crontab
 | Prometheus / Grafana / Alertmanager / node-exporter | **shared monitoring stack** (`/volume1/docker/monitoring/grafana-stack`, also used by other projects) | not ours to stop | **alerts silenced, stack left running** | — |
 | deploy | GitHub Actions → ssh, no timer on the NAS | n/a | the `.hibernating` marker keeps it from waking the system | — |
 
-Measured values (fill in from the baseline; these are the acceptance figures):
+Measured on 2026-12-18 (first real run; `docker stats` of the `bibliohack-*` containers):
 
-| | Before | After | Δ |
+| | Before | After (settled, ~5 min) | Δ |
 |---|---|---|---|
-| Aggregate CPU at idle (sum of `docker stats` CPU%) | _tbd_ | _tbd_ | target > −80 % |
-| RAM, all containers (`docker stats` / `free -m`) | _tbd_ | _tbd_ | most of it freed except Postgres + API + frontend |
-| Browse / keyword search / book page latency | _tbd_ | _tbd_ | "reasonable" |
+| Aggregate CPU at idle (sum of CPU%) | 19.2 % (crawler 13.5, postgres 4.0, api 0.7, redis 0.7, import-worker 0.2) | 2.5 % (postgres 1.4, redis 0.7, api 0.4) | **−87 %** |
+| RAM of the bibliohack containers | 6.56 GiB (postgres 5.63, crawler 0.60, api 0.11, minio 0.09, import 0.08) | 1.65 GiB (postgres 1.53, api 0.10, redis 0.01, frontend 0.02) | **−75 %** |
+| Host `available` memory (`free -m`) | 6,543 MB | 10,328 MB | +3.8 GB |
+| `pg_stat_activity` / invalid indexes | — | 0 active queries / 0 invalid | clean |
+| Backup | — | 5.8 GB `pg_dump -Fc`, 403 TOC entries, verified | ok |
+| Crawler drain | — | stopped cleanly after 135 s | ok |
 
-> **Not measured yet.** This runbook and the scripts were built and tested
-> without production access (the dry-run is covered by tests; the first real run
-> on the NAS is the measurement). Record the numbers above and commit them.
+Latency from outside right after slow down (cold `shared_buffers`, then warm):
+
+| Request | First (cold) | Second (warm) |
+|---|---|---|
+| `/catalog/browse` | 2.8 s | 0.4 s |
+| `/catalog/search?q=quijote` | 5.4 s | — |
+| `/catalog/search?mode=semantic` | 0.6 s, `mode: "keyword"` (fallback works) | — |
+| `/browse` (page) | 0.25 s | — |
+
+Reading the numbers: the CPU target (> 80 %) is met; RAM is freed except
+Postgres, which sits at 1.5 GiB of its 2 GiB ceiling — mostly page cache, but
+watch for OOM restarts and raise the ceiling if they appear. Cold reads right
+after the Postgres restart are the price of 1 GB of `shared_buffers`.
 
 ### Decisions
 
