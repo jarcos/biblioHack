@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # after a deploy doesn't wait 20-38 s for «solo disponibles». On in prod
     # (docker-compose.prod.yml); off elsewhere so tests and dev don't scan.
     warm_facet_cubes_on_startup: bool = False
+    # Also prewarm the catalogue heap (1.2 GB) on deploy. Only with a
+    # shared_buffers that holds it beside the vector index (2.2 GB) and the
+    # copy status (1 GB): 4.5 GB, and prod has 4.
+    prewarm_catalogue_heap: bool = False
 
     # ───── Hibernation (docs/ops/hibernation-runbook.md) ─────
     # Set while the project is paused (crawler off): the web shows «datos

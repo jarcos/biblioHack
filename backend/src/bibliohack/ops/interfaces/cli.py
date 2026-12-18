@@ -16,7 +16,10 @@ import typer
 
 from bibliohack.ops.application.use_cases.apply_migrations import ApplyMigrations
 from bibliohack.ops.application.use_cases.check_schema_revision import CheckSchemaRevision
-from bibliohack.ops.application.use_cases.prewarm_hot_indexes import PrewarmHotIndexes
+from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
+    PrewarmHotIndexes,
+    hot_relations,
+)
 from bibliohack.ops.application.use_cases.publish_health_metrics import PublishHealthMetrics
 from bibliohack.ops.domain.migration_plan import MigrationPhase  # noqa: TC001 (typer reads it)
 from bibliohack.ops.infrastructure.alembic_migrator import AlembicMigrator
@@ -113,4 +116,5 @@ def prewarm() -> None:
 
 async def _prewarm() -> PrewarmReport:
     async with transactional_session() as session:
-        return await PrewarmHotIndexes(PostgresPrewarmer(session)).execute()
+        relations = hot_relations(include_catalogue_heap=get_settings().prewarm_catalogue_heap)
+        return await PrewarmHotIndexes(PostgresPrewarmer(session), relations=relations).execute()

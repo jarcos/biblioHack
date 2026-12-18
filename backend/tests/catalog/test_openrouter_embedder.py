@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import httpx
 import pytest
@@ -127,14 +128,88 @@ def test_different_queries_are_each_embedded() -> None:
 @respx.mock
 def test_a_failed_query_is_not_cached() -> None:
     route = respx.post(_EP).mock(
-        side_effect=[httpx.Response(503), httpx.Response(200, json=_payload([1.0, 0.0]))]
+        side_effect=[
+            httpx.Response(503),
+            httpx.Response(503),
+            httpx.Response(200, json=_payload([1.0, 0.0])),
+        ]
     )
     embedder = _embedder()
 
     with pytest.raises(httpx.HTTPStatusError):
         embedder.embed_query("novela")
     assert embedder.embed_query("novela") == pytest.approx([1.0, 0.0])
+    assert route.call_count == 3
+
+
+@respx.mock
+def test_a_failed_query_is_retried_at_once() -> None:
+    """One 503 should not cost the search its semantic half."""
+    route = respx.post(_EP).mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=_payload([1.0, 0.0]))]
+    )
+
+    assert _embedder().embed_query("novela") == pytest.approx([1.0, 0.0])
     assert route.call_count == 2
+
+
+def _slow_first_call(delay: float, *, slow_calls: int = 1) -> tuple[object, list[int]]:
+    """A handler whose first `slow_calls` calls take `delay` seconds."""
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        n = len(calls)
+        if n <= slow_calls:
+            time.sleep(delay)
+            return httpx.Response(200, json=_payload([0.0, 1.0]))  # the slow answer
+        return httpx.Response(200, json=_payload([1.0, 0.0]))  # the quick one
+
+    return handler, calls
+
+
+@respx.mock
+def test_a_slow_query_is_hedged_with_a_second_request() -> None:
+    """NAS, 2026-12-18: 5 of ~60 embedding calls took 7-8 s against 0.36 s
+    typical. A copy sent after a second wins the race."""
+    handler, calls = _slow_first_call(1.0)
+    respx.post(_EP).mock(side_effect=handler)
+    embedder = OpenRouterEmbedder(
+        api_key="tok", base_url=_BASE, hedge_after_seconds=0.05, query_deadline_seconds=3.0
+    )
+
+    started = time.perf_counter()
+    vector = embedder.embed_query("novela")
+
+    assert time.perf_counter() - started < 0.8
+    assert vector == pytest.approx([1.0, 0.0])  # the hedge's, not the slow one's
+    assert len(calls) == 2
+
+
+@respx.mock
+def test_a_quick_query_is_not_hedged() -> None:
+    handler, calls = _slow_first_call(0.0, slow_calls=0)
+    respx.post(_EP).mock(side_effect=handler)
+
+    _embedder().embed_query("novela")
+
+    assert len(calls) == 1
+
+
+@respx.mock
+def test_a_query_past_its_deadline_gives_up() -> None:
+    """Better the keyword fallback in 3 s than the vector in 8."""
+    handler, _ = _slow_first_call(1.0, slow_calls=2)
+    respx.post(_EP).mock(side_effect=handler)
+    embedder = OpenRouterEmbedder(
+        api_key="tok", base_url=_BASE, hedge_after_seconds=0.05, query_deadline_seconds=0.3
+    )
+
+    started = time.perf_counter()
+    with pytest.raises(TimeoutError):
+        embedder.embed_query("novela")
+
+    assert time.perf_counter() - started < 0.8
 
 
 @respx.mock
