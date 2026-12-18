@@ -293,6 +293,15 @@ ssh nas-deploy 'crontab -l; cat /volume1/docker/bibliohack/infra/crawler/crontab
 </tr>
 </tbody>
 </table>
+<p>Settled measurement, ~3.5 h later (2026-12-18): bibliohack containers 0.9 % CPU
+(−95 %) and 1.71 GiB (−74 %); NAS load average 3.17/2.73/3.04 → 1.30/1.11/1.09
+(−58 %); host <code>available</code> memory 6.5 → 10.6 GB. Warm latency with 1 GB of
+<code>shared_buffers</code>: browse ≈ 1.0 s, keyword search 1.7–2.1 s (it was 0.1–0.25 s and
+0.1–0.8 s awake), i.e. browse is <strong>no longer under 1 s</strong> while hibernated.</p>
+<p><strong>Decision (José, 2026-12-18): keep <code>shared_buffers=1GB</code>.</strong> The CPU saving does not
+depend on it; 2 GB would give back some of the speed for little RAM, and stays
+available as a one-line change in <code>docker-compose.hibernate.yml</code> if the slower
+reads ever matter. Waking restores 4 GB.</p>
 <p>Reading the numbers: the CPU target (&gt; 80 %) is met; RAM is freed except
 Postgres, which sits at 1.5 GiB of its 2 GiB ceiling — mostly page cache, but
 watch for OOM restarts and raise the ceiling if they appear. Cold reads right
