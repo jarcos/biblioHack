@@ -36,7 +36,7 @@ DEFAULT_QUERY_CACHE_SIZE = 512
 # out and the first to come back wins; past the deadline the search falls back
 # to keyword (the caller catches the error) instead of waiting for the tail.
 DEFAULT_HEDGE_AFTER_SECONDS = 1.0
-DEFAULT_QUERY_DEADLINE_SECONDS = 3.0
+DEFAULT_QUERY_DEADLINE_SECONDS = 2.0
 
 
 class OpenRouterEmbedder:

@@ -329,6 +329,9 @@ async def test_semantic_mode_still_degrades_when_the_early_embedding_fails() -> 
     assert repo.semantic_kwargs is None  # fell back to keyword
     assert repo.search_kwargs is not None
     assert page.total == 1
+    # The provider already failed once: asking it again would double the wait
+    # (md-1: 6 s observed with a 3 s deadline each).
+    assert len(embedder.texts) == 1
 
 
 async def test_a_structured_rewrite_does_not_wait_for_the_early_embedding() -> None:

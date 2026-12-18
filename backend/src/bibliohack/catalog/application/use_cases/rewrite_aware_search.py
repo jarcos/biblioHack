@@ -210,6 +210,10 @@ class RewriteAwareSearch:
         if early is not None:
             if text.strip() == query.strip():
                 query_vector = await early
+                if query_vector is None:
+                    # The provider just failed (or timed out) on this very text:
+                    # asking again doubles the wait. Degrade to keyword at once.
+                    mode = "keyword"
             else:
                 early.cancel()  # a different text: its vector is embedded on the spot
         page = await self._free_text_search(
