@@ -212,42 +212,91 @@ ssh nas-deploy 'crontab -l; cat /volume1/docker/bibliohack/infra/crawler/crontab
 </tr>
 </tbody>
 </table>
-<p>Measured values (fill in from the baseline; these are the acceptance figures):</p>
+<p>Measured on 2026-12-18 (first real run; <code>docker stats</code> of the <code>bibliohack-*</code> containers):</p>
 <table>
 <thead>
 <tr>
 <th></th>
 <th>Before</th>
-<th>After</th>
+<th>After (settled, ~5 min)</th>
 <th>Δ</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Aggregate CPU at idle (sum of <code>docker stats</code> CPU%)</td>
-<td><em>tbd</em></td>
-<td><em>tbd</em></td>
-<td>target &gt; −80 %</td>
+<td>Aggregate CPU at idle (sum of CPU%)</td>
+<td>19.2 % (crawler 13.5, postgres 4.0, api 0.7, redis 0.7, import-worker 0.2)</td>
+<td>2.5 % (postgres 1.4, redis 0.7, api 0.4)</td>
+<td><strong>−87 %</strong></td>
 </tr>
 <tr>
-<td>RAM, all containers (<code>docker stats</code> / <code>free -m</code>)</td>
-<td><em>tbd</em></td>
-<td><em>tbd</em></td>
-<td>most of it freed except Postgres + API + frontend</td>
+<td>RAM of the bibliohack containers</td>
+<td>6.56 GiB (postgres 5.63, crawler 0.60, api 0.11, minio 0.09, import 0.08)</td>
+<td>1.65 GiB (postgres 1.53, api 0.10, redis 0.01, frontend 0.02)</td>
+<td><strong>−75 %</strong></td>
 </tr>
 <tr>
-<td>Browse / keyword search / book page latency</td>
-<td><em>tbd</em></td>
-<td><em>tbd</em></td>
-<td>"reasonable"</td>
+<td>Host <code>available</code> memory (<code>free -m</code>)</td>
+<td>6,543 MB</td>
+<td>10,328 MB</td>
+<td>+3.8 GB</td>
+</tr>
+<tr>
+<td><code>pg_stat_activity</code> / invalid indexes</td>
+<td>—</td>
+<td>0 active queries / 0 invalid</td>
+<td>clean</td>
+</tr>
+<tr>
+<td>Backup</td>
+<td>—</td>
+<td>5.8 GB <code>pg_dump -Fc</code>, 403 TOC entries, verified</td>
+<td>ok</td>
+</tr>
+<tr>
+<td>Crawler drain</td>
+<td>—</td>
+<td>stopped cleanly after 135 s</td>
+<td>ok</td>
 </tr>
 </tbody>
 </table>
-<blockquote>
-<p><strong>Not measured yet.</strong> This runbook and the scripts were built and tested
-without production access (the dry-run is covered by tests; the first real run
-on the NAS is the measurement). Record the numbers above and commit them.</p>
-</blockquote>
+<p>Latency from outside right after slow down (cold <code>shared_buffers</code>, then warm):</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>First (cold)</th>
+<th>Second (warm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/catalog/browse</code></td>
+<td>2.8 s</td>
+<td>0.4 s</td>
+</tr>
+<tr>
+<td><code>/catalog/search?q=quijote</code></td>
+<td>5.4 s</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>/catalog/search?mode=semantic</code></td>
+<td>0.6 s, <code>mode: "keyword"</code> (fallback works)</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>/browse</code> (page)</td>
+<td>0.25 s</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Reading the numbers: the CPU target (&gt; 80 %) is met; RAM is freed except
+Postgres, which sits at 1.5 GiB of its 2 GiB ceiling — mostly page cache, but
+watch for OOM restarts and raise the ceiling if they appear. Cold reads right
+after the Postgres restart are the price of 1 GB of <code>shared_buffers</code>.</p>
 <h3 id="decisions">Decisions</h3>
 <ul>
 <li><strong><code>shared_buffers</code> 4 GB → 1 GB</strong> (also <code>work_mem</code> 4 MB, <code>max_connections</code> 30,
