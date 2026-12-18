@@ -74,7 +74,7 @@ def test_hibernated_postgres_is_smaller_than_the_awake_one() -> None:
     awake, asleep = PROD["postgres"]["command"], HIBERNATE["postgres"]["command"]
 
     assert _pg_setting(asleep, "shared_buffers") == "1GB"
-    assert _pg_setting(awake, "shared_buffers") == "4GB"
+    assert _pg_setting(awake, "shared_buffers") == "6GB"
     assert int(_pg_setting(asleep, "max_connections")) < 100
     # prewarm must keep working, or waking is slower than it has to be
     assert "pg_prewarm" in _pg_setting(asleep, "shared_preload_libraries")

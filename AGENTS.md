@@ -239,18 +239,20 @@ easy to break:
   tests in `tests/catalog/test_catalog_http.py` check that the index is used.
 
 - **Postgres memory is set on the command line, not in `postgresql.conf`.**
-  `docker-compose.prod.yml` passes `shared_buffers=4GB`, `pg_prewarm` in
+  `docker-compose.prod.yml` passes `shared_buffers=6GB`, `pg_prewarm` in
   `shared_preload_libraries` and `pg_prewarm.autoprewarm=on` with `-c`, which
   beats the `postgresql.conf` that lives in the data volume. When you add a
   preloaded library, keep `timescaledb` first in that list: without it the
   hypertables don't open. The hot set must live in shared_buffers, not in the
-  OS cache: the half-precision HNSW index (1.6 GB) and `copy_latest_status`
-  (1 GB), which every result page probes once per copy. The OS cache doesn't
+  OS cache: the half-precision HNSW index (2.2 GB), the catalogue heap (1.2 GB, which
+  the KNN reads per candidate to apply the scope filter) and `copy_latest_status`
+  (1 GB), which every result page probes once per copy. Together 4.5 GB: at
+  4 GB of shared_buffers they evicted each other (2026-12-18, KNN 0.8-1.8 s). The OS cache doesn't
   hold them: a backfill (2026-12-12) or an SMB copy to the NAS (2026-12-13)
   evicts them within minutes, and new semantic searches then take 5-50 s.
   `migrate.sh` runs `bibliohack ops prewarm` after the migrations to load
   them with `pg_prewarm(rel, 'buffer')` (`HOT_INDEXES` in
-  `prewarm_hot_indexes.py`). When the hot set grows (the index does with the
+  `prewarm_hot_indexes.py`, plus the heap when `PREWARM_CATALOGUE_HEAP` is on). When the hot set grows (the index does with the
   embedding backfill), grow shared_buffers with it. Run the prewarm by hand
   after a heavy job: `docker exec bibliohack-api bibliohack ops prewarm`.
 

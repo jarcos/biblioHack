@@ -45,7 +45,7 @@ running() { [ "$($DOCKER inspect -f '{{.State.Running}}' "$1" 2>/dev/null || ech
 [ "$DRY" -eq 1 ] && say "dry-run: nothing below is executed; '+' lines are the commands that would run"
 
 # ── 1. restore ────────────────────────────────────────────────────
-step 1 "restore — drop the overlay: Postgres back to 4 GB buffers, api unfrozen"
+step 1 "restore — drop the overlay: Postgres back to 6 GB buffers, api unfrozen"
 if [ "$DRY" -eq 1 ]; then
   say "+ rm .hibernating"
 else
@@ -81,7 +81,7 @@ step 3 "migrate — blocking phase now, online phase detached (infra/deploy/migr
 run sh infra/deploy/migrate.sh
 
 # ── 4. warm ───────────────────────────────────────────────────────
-step 4 "warm — prewarm the 4 GB hot set and the facet cubes before any crawl job runs"
+step 4 "warm — prewarm the 6 GB hot set and the facet cubes before any crawl job runs"
 run $DOCKER exec bibliohack-api bibliohack ops prewarm
 if [ "$DRY" -eq 1 ]; then
   say "+ sleep $WARMUP   # api start-up cube warm-up; first requests are slow (12 s) on a cold process"

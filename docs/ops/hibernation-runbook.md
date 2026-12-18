@@ -42,7 +42,7 @@ ssh nas-deploy 'crontab -l; cat /volume1/docker/bibliohack/infra/crawler/crontab
 | `bibliohack-api` | read API | **essential** | kept, 1 uvicorn worker | 2 GB → 768 MB |
 | `bibliohack-frontend` | static web (`serve`) | **essential** | kept | 512 MB → 256 MB |
 | `bibliohack-redis` | sessions | **essential** (logins) | kept | 128 MB → 96 MB |
-| `bibliohack-crawler` | supercronic: discover/worker, refresh, covers, embed, relevance, canon, shelf, backlist, health | **stoppable** | stopped, restart `no` | 4 GB → — |
+| `bibliohack-crawler` | supercronic: discover/worker, refresh, covers, embed, relevance, canon, shelf, backlist, health | **stoppable** | stopped, restart `no` | 6 GB → — |
 | `bibliohack-import-worker` | Dramatiq shelf imports | pausable | stopped | 512 MB → — |
 | `bibliohack-minio` | cover store (storage only; covers are served from the filesystem) | pausable | stopped | 1 GB → — |
 | `bibliohack-migrate-online` | one-shot online migration | stoppable | already exited | — |
@@ -76,13 +76,13 @@ after the Postgres restart are the price of 1 GB of `shared_buffers`.
 
 ### Decisions
 
-- **`shared_buffers` 4 GB → 1 GB** (also `work_mem` 4 MB, `max_connections` 30,
-  no parallel query). *Latency on waking vs RAM freed.* The 4 GB exists for the
-  semantic KNN (HNSW half-vector index 1.6 GB + copy state 1 GB); with semantic
+- **`shared_buffers` 6 GB → 1 GB** (also `work_mem` 4 MB, `max_connections` 30,
+  no parallel query). *Latency on waking vs RAM freed.* The 6 GB exists for the
+  semantic KNN (HNSW half-vector index 2.2 GB + catalogue heap 1.2 GB + copy state 1 GB); with semantic
   search off, browse (facet cubes live in the API process), keyword search and
   the book page fit comfortably in 1 GB. The price: the first reads after waking
   come from disk, which `wake.sh` pays *before* the crawler starts (prewarm).
-  If the measured idle RAM is acceptable, keep 4 GB and skip the shrink — edit
+  If the measured idle RAM is acceptable, keep 6 GB and skip the shrink — edit
   the overlay, the test still passes.
 - **API workers:** already one (`infra/backend.Dockerfile` runs a single
   uvicorn). Nothing to reduce; the overlay only caps memory and CPU.
@@ -157,14 +157,14 @@ docker exec bibliohack-postgres psql -U bibliohack -tAc "select count(*) from pg
 ## 4. Wake up (`make wake`)
 
 1. **restore** — removes `.hibernating`; `docker compose -f docker-compose.prod.yml up -d --no-build …`
-   brings Postgres back to 4 GB, the API unfrozen, minio and the import worker
+   brings Postgres back to 6 GB, the API unfrozen, minio and the import worker
    up. No rebuild: it uses the images already on the NAS.
 2. **schema** — `bibliohack ops check-schema` must print `schema OK: database and image both at <rev>`.
    Exit 3 means drift: the script remembers it and rebuilds the crawler in step 5.
 3. **migrate** — `infra/deploy/migrate.sh`: blocking phase inside, online phase
    in the detached `bibliohack-migrate-online` container (watch it with
    `docker logs -f`). Nothing pending → it returns at once.
-4. **warm** — `bibliohack ops prewarm` reads the hot set back into the 4 GB, then
+4. **warm** — `bibliohack ops prewarm` reads the hot set back into the 6 GB, then
    waits `--warmup` (120 s) so the API's facet cubes are built. *Why before the
    crawler:* the cold start costs ~20 s for the first «solo disponibles» and ~12 s
    for the first two requests; the crawler's first jobs would pile on top.
