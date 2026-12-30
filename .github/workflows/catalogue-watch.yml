@@ -1,0 +1,59 @@
+# Is the public catalogue serving? Asked from outside the NAS, so it still works
+# when the NAS, its Prometheus or the tunnel is what broke, and while hibernation
+# silences the `Biblio*` alerts. What it checks and how it notifies:
+# infra/monitoring/uptime/catalogue_watch.py (tests: backend/tests/ops/).
+#
+# Drill (sends a real notice; the next scheduled run closes it):
+#   gh workflow run catalogue-watch.yml -f base_url=https://biblio.josearcos.me/drill
+name: Catalogue watch
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+    - cron: "23 5 * * 1" # weekly keepalive, see below
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Site to probe (a wrong one rehearses an outage)
+        default: https://biblio.josearcos.me
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.schedule || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: probe the public catalogue
+    if: github.event.schedule != '23 5 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      BASE_URL: ${{ inputs.base_url || 'https://biblio.josearcos.me' }}
+      NOTIFY: ${{ github.repository_owner }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe, then open / remind / close the outage issue
+        run: python3 infra/monitoring/uptime/catalogue_watch.py
+
+  # GitHub disables scheduled workflows of a public repo after 60 days without
+  # repository activity: exactly what a hibernated project looks like. Enabling
+  # it again restarts that count.
+  keepalive:
+    name: keep the schedule enabled
+    if: github.event.schedule == '23 5 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Re-enable this workflow
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/catalogue-watch.yml/enable"

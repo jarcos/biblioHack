@@ -3,13 +3,19 @@ title: "biblioHack — Kanban"
 h1: "Kanban — project status"
 raw_html: true
 ---
-  <p class="intro">Status as of <strong>2026-12-12</strong>. <strong>Direction:</strong> going region-wide / library-agnostic — the app targets all eight RBPA provinces, with the user picking their own library of reference. "In progress" includes the autonomous work the system does for itself. Cards link the commit that shipped them where it helps; the continuous tasks have a live <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana dashboard</a> (LAN/Tailscale). <strong>Since 2026-07-16:</strong> the M7 backlist sweep finished on 2026-09-21 (~1.7M records), so the launch gate — catalogue coverage — is met. Two outages shaped the autumn: a deploy on 08-26 that came up on an empty database (recovered, data intact) and a crawler plane that failed silently for <strong>57 days</strong> (09-30 → 11-26) because its image predated a migration. Both were found by eye, not by an alert, which is why the detection layer tops the To-do. On the product side «más como este» is fast again, relevance recomputes in seconds, Umami measures usage, and embeddings moved to OpenRouter after Hugging Face ended free credits.</p>
+  <p class="intro">Status as of <strong>2026-12-30</strong>. <strong>Direction:</strong> going region-wide / library-agnostic — the app targets all eight RBPA provinces, with the user picking their own library of reference. "In progress" includes the autonomous work the system does for itself. Cards link the commit that shipped them where it helps; the continuous tasks have a live <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana dashboard</a> (LAN/Tailscale). <strong>Since 2026-07-16:</strong> the M7 backlist sweep finished on 2026-09-21 (~1.7M records), so the launch gate — catalogue coverage — is met. Two outages shaped the autumn: a deploy on 08-26 that came up on an empty database (recovered, data intact) and a crawler plane that failed silently for <strong>57 days</strong> (09-30 → 11-26) because its image predated a migration. Both were found by eye, not by an alert, which is why the detection layer tops the To-do. On the product side «más como este» is fast again, relevance recomputes in seconds, Umami measures usage, and embeddings moved to OpenRouter after Hugging Face ended free credits.</p>
 
   <div class="board">
 
     <!-- ── DONE ──────────────────────────────────────────── -->
     <section class="col done">
-      <h2>Done <span class="n">52</span></h2>
+      <h2>Done <span class="n">53</span></h2>
+
+      <div class="card">
+        <h3>Catalogue watch — an outage notice that hibernation can't silence</h3>
+        <p>From 2026-12-19 to 12-30 Postgres was down (<code>NAS_BIND_IP</code> held an old address) and nothing said so: hibernation silences the <code>Biblio*</code> alerts and <code>/healthz</code> never touches the database. A <strong>GitHub Actions</strong> job now probes the public site every half hour (home, browse with ≥ 1M records, keyword search), opens an issue assigned to José when it stays down for six minutes, reminds once a day and closes it on recovery. Nothing to install on the NAS.</p>
+        <div class="meta"><span class="tag t-done">2026-12-30</span></div>
+      </div>
 
       <div class="card">
         <h3>«Solo disponibles»: ~5 min → a cached count</h3>

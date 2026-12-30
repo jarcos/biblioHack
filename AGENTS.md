@@ -263,6 +263,14 @@ easy to break:
   `/-/reload` inside the `prometheus` container. A rule that only reaches the
   NAS untested is an alert that never fires.
 
+- **`/healthz` is liveness, not «the site works».** It never touches the
+  database. From 2026-12-19 to 12-30 it said `ok` with Postgres down while
+  hibernation silenced every `Biblio*` alert. What tells us the site is down is
+  the catalogue watch (`.github/workflows/catalogue-watch.yml`, script and
+  thresholds in `infra/monitoring/uptime/`): it probes the public site from
+  GitHub, counts rows and opens a `catalogue-down` issue. If you change the
+  shape of `/catalog/browse` or `/catalog/search`, change the probe with it.
+
 - **Hosted inference can stop being free under you.** In autumn 2026 Hugging
   Face stopped giving free accounts Inference credits; every embedding call
   (backfill and search-time query) answered `402 Payment Required` and the

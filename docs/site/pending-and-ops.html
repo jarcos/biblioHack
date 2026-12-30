@@ -117,6 +117,12 @@
     <p><strong>Lessons</strong> are in AGENTS.md «Deploy traps»: a migration that drops or renames a column needs a crawler rebuild in the same session, and hosted inference can stop being free under you.</p>
   </div>
 
+  <h2>Silent outage while hibernated — 2026-12-19 → 12-30 (recovered)</h2>
+  <div class="panel">
+    <p><strong>What happened.</strong> The NAS changed LAN address, <code>NAS_BIND_IP</code> kept the old one and Postgres could not start for ~11 days. Browse and search answered 500, <code>/healthz</code> kept saying <code>ok</code>, and the hibernation silence covered every <code>Biblio*</code> alert. Fixed on 12-30 by correcting the address; no data lost (1,714,931 records).</p>
+    <p><strong>✓ Detection.</strong> The catalogue watch (<code>.github/workflows/catalogue-watch.yml</code>) probes the public site from GitHub every half hour, asleep or awake, and opens a <code>catalogue-down</code> issue assigned to José. What it checks, its limits, how to rehearse it and what to do when it fires: <a href="hibernation-runbook.html">Hibernation runbook</a>, §6. <span class="badge b-ops">OPS</span> Rehearse it once after the first push and confirm the mail arrives.</p>
+  </div>
+
   <h2>Next priorities (re-prioritised 2026-11-26)</h2>
   <div class="panel">
     <p><strong>✓ Crawl-plane detection layer (2026-11-26, <code>52748d5</code>).</strong> Data-level health metrics from the crawler every 10 min (node-exporter textfile), eight Prometheus alerts with promtool tests, and a schema guard that stops every crawler job when the database isn't on the revision the image expects. See the runbook below for deploying rule changes.</p>

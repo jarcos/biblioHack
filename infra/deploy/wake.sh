@@ -130,4 +130,4 @@ else
   { $DOCKER stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}'; free -m; uptime; } | tee "$OUT_DIR/awake-$STAMP.txt"
 fi
 say ""
-say "awake. Then follow the runbook §6: browse < 1 s, semantic in the previous range, alerts green."
+say "awake. Then follow the runbook §4: browse < 1 s, semantic in the previous range, alerts green."

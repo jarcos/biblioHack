@@ -102,6 +102,8 @@ after the Postgres restart are the price of 1 GB of `shared_buffers`.
   untouched; waking restores export.
 - **Monitoring:** the Prometheus stack is shared with other projects, so it is
   **not** stopped. The `Biblio*` alerts are silenced in Alertmanager instead.
+  That leaves nothing on the NAS watching the site, so the *catalogue watch*
+  (GitHub Actions, §6) does it from outside and is **never silenced**.
   If you decide to stop it anyway, that is a separate manual call.
 - **CPU limits use `cpuset`, never `cpus:`** — the NAS's 4.4 kernel has no CFS
   quota (`NanoCPUs can not be set`). A test forbids `cpus:`.
@@ -209,3 +211,42 @@ Acceptance after wake up, by hand:
   change on the NAS before pushing (`AGENTS.md`, *Deploy traps*).
 - The ceilings in `docker-compose.prod.yml` (`mem_limit`) were set generously on
   purpose, before any measurement. Tighten them from the baseline, not by guess.
+
+## 6. When the catalogue is down (the catalogue watch)
+
+From 2026-12-19 to 12-30, hibernated, Postgres was down and nobody was told: the
+NAS had changed address, `NAS_BIND_IP` still held the old one, and Postgres could
+not bind. `/healthz` said `ok` throughout (it is a liveness probe and never
+touches the database) and the `Biblio*` alerts were silenced.
+
+`.github/workflows/catalogue-watch.yml` now asks every half hour, from outside,
+for what a visitor asks for: the home page, `/catalog/browse` (at least 1,000,000
+records: *rows, not status codes*) and a keyword search. A failure is retried for
+six minutes, so a deploy, `make hibernate`, `make wake` or a cold start doesn't
+raise it. Then:
+
+- it opens an issue labelled `catalogue-down` assigned to the repo owner, which
+  GitHub mails, and fails that run, which GitHub mails too;
+- while the outage lasts it comments once a day and stays quiet otherwise;
+- on recovery it closes the issue.
+
+It needs no change on the NAS and works asleep or awake, or with the whole NAS
+off. Limits: GitHub may delay or drop a scheduled run, so allow about an hour; and
+GitHub disables schedules after 60 days without repository activity, which a
+weekly job prevents by re-enabling the workflow. The issue is public, like the repo.
+
+Rehearse it after changing it (sends a real notice; the next scheduled run closes it):
+
+```sh
+gh workflow run catalogue-watch.yml -f base_url=https://biblio.josearcos.me/drill
+```
+
+When it fires, in this order (NAS commands need José's OK):
+
+1. `curl -s https://biblio.josearcos.me/healthz`. No answer: the NAS, the tunnel
+   or the API. `ok`: suspect Postgres.
+2. `docker ps -a` on the NAS. `bibliohack-postgres` in `Created` or restarting:
+   compare the NAS's current LAN address with `NAS_BIND_IP` in its `.env`.
+3. After fixing it, start the stack through `infra/deploy/compose.sh` (`$DC up -d
+   --no-build`), so a hibernated system stays hibernated. Expect 503 for about
+   five minutes while the caches fill.
