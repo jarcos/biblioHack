@@ -26,7 +26,7 @@ OPAC stay the source of truth for *what the libraries actually hold*.
 >   `ol_rating_count`, migration `0017`).
 >
 > C0–C2 touch the OPAC zero times; only C3 resolve does. As of 2026-06-21 the
-> two crawl-plane jobs (`canon_seed` monthly, `canon_resolve` 4-hourly) are baked
+> two crawl-plane jobs (`canon_seed` monthly, `canon_resolve` weekly) are baked
 > into the running crawler container and a one-off bootstrap has run in
 > production: **~1,210 seed works** (705 new + 487 updated from Wikidata, plus 18
 > award fallbacks), **28 matched** to mirror holdings (~5.7%), all via
@@ -175,8 +175,8 @@ Wikidata / award lists / Open Library
 - **Seed refresh** — off-OPAC, monthly (`canon_seed` job, `0 5 1 * *`):
   `refresh-seed` → `refresh-awards` → `match` (hits WDQS / OL, own flock, no OPAC
   budget). **Scheduled & live since 2026-06-21.**
-- **Canon acquisition** — on-OPAC, 4-hourly (`canon_resolve` job, `50 */4 * * *`,
-  clear of the other crawl ticks): `match` then `resolve --max $CANON_RESOLVE_MAX`
+- **Canon acquisition** — on-OPAC, weekly since 2026-12-31, 4-hourly before (`canon_resolve` job,
+  `0 10 * * 3`, clear of the other crawl ticks): `match` then `resolve --max $CANON_RESOLVE_MAX`
   (default 150). Shares the polite 1 req/s budget and the crawl flock so it can't
   starve novedades or raise `CRAWL_RATE`. **Scheduled & live since 2026-06-21.**
 - Both ship in the **crawler image** → need the manual NAS rebuild, not CD. The

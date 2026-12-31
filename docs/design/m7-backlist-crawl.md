@@ -152,6 +152,9 @@ topped up.
     ;;
 ```
 
+Schedule as designed (weekly since 2026-12-31, the sweep being complete; see
+`infra/crawler/crontab`):
+
 ```cron
 # Top up the backlist queue twice a day; the hourly worker drains it.
 0 1,13 * * * /app/run-job.sh backlist

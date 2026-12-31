@@ -13,8 +13,9 @@ contexts under `backend/src/bibliohack/`, with `domain` / `application` /
 `infrastructure` / `interfaces` layers), Astro frontend, Postgres
 (TimescaleDB + pgvector + `spanish_unaccent` FTS). Deployed on a Synology NAS
 behind a Cloudflare Tunnel. The crawl/worker plane runs off the public API in
-an on-NAS `bibliohack-crawler` container (supercronic-scheduled: hourly
-cursor-advancing `discover`+`worker`, 6-hourly `refresh`). Green pushes to
+an on-NAS `bibliohack-crawler` container (supercronic-scheduled; at a
+maintenance pace since 2026-12-31: daily cursor-advancing `discover`+`worker`,
+daily `refresh`; the timetable is `infra/crawler/crontab`). Green pushes to
 `main` auto-deploy to the NAS via CI.
 
 ## Docs layout — read this before editing docs

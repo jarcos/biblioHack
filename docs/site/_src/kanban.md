@@ -3,13 +3,19 @@ title: "biblioHack — Kanban"
 h1: "Kanban — project status"
 raw_html: true
 ---
-  <p class="intro">Status as of <strong>2026-12-30</strong>. <strong>Direction:</strong> going region-wide / library-agnostic — the app targets all eight RBPA provinces, with the user picking their own library of reference. "In progress" includes the autonomous work the system does for itself. Cards link the commit that shipped them where it helps; the continuous tasks have a live <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana dashboard</a> (LAN/Tailscale). <strong>Since 2026-07-16:</strong> the M7 backlist sweep finished on 2026-09-21 (~1.7M records), so the launch gate — catalogue coverage — is met. Two outages shaped the autumn: a deploy on 08-26 that came up on an empty database (recovered, data intact) and a crawler plane that failed silently for <strong>57 days</strong> (09-30 → 11-26) because its image predated a migration. Both were found by eye, not by an alert, which is why the detection layer tops the To-do. On the product side «más como este» is fast again, relevance recomputes in seconds, Umami measures usage, and embeddings moved to OpenRouter after Hugging Face ended free credits.</p>
+  <p class="intro">Status as of <strong>2026-12-31</strong>. <strong>Direction:</strong> going region-wide / library-agnostic — the app targets all eight RBPA provinces, with the user picking their own library of reference. "In progress" includes the autonomous work the system does for itself. Cards link the commit that shipped them where it helps; the continuous tasks have a live <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana dashboard</a> (LAN/Tailscale). <strong>Since 2026-07-16:</strong> the M7 backlist sweep finished on 2026-09-21 (~1.7M records), so the launch gate — catalogue coverage — is met. Two outages shaped the autumn: a deploy on 08-26 that came up on an empty database (recovered, data intact) and a crawler plane that failed silently for <strong>57 days</strong> (09-30 → 11-26) because its image predated a migration. Both were found by eye, not by an alert, which is why the detection layer tops the To-do. On the product side «más como este» is fast again, relevance recomputes in seconds, Umami measures usage, and embeddings moved to OpenRouter after Hugging Face ended free credits.</p>
 
   <div class="board">
 
     <!-- ── DONE ──────────────────────────────────────────── -->
     <section class="col done">
-      <h2>Done <span class="n">53</span></h2>
+      <h2>Done <span class="n">54</span></h2>
+
+      <div class="card">
+        <h3>Crawler at a maintenance pace</h3>
+        <p>The schedule was still the one that filled the catalogue: 24 discovery runs a day for ~100 new records, 1,200 availability probes a day over 1.7M records (a four-year lap). With the catalogue complete and no visitors yet, growth, refresh, shelf, covers and embeddings (500) now run <strong>once a day</strong>, backlist and canon <strong>once a week</strong>. <code>CRAWL_RATE</code> is untouched. The availability and embedding alert windows grew to 26 h and 28 h; <code>tests/ops/test_crawl_schedule.py</code> fails if a window stops fitting the timetable. How to go back is at the top of <code>infra/crawler/crontab</code>.</p>
+        <div class="meta"><span class="tag t-done">2026-12-31</span><span class="tag t-ops">NAS REBUILD · ALERT RULES BY HAND</span></div>
+      </div>
 
       <div class="card">
         <h3>Catalogue watch — an outage notice that hibernation can't silence</h3>
@@ -300,13 +306,13 @@ raw_html: true
 
       <div class="card">
         <h3>Catalogue crawl (autonomous)</h3>
-        <p>Coverage is complete since 2026-09-21; the plane now runs novedades (<code>@fepu&gt;=2024</code>, hourly), a twice-daily backlist top-up that re-probes the TITN mark, and refresh / canon / shelf resolve under the shared crawl lock. <strong>Back since the 2026-11-26 rebuild</strong> after the 57-day outage (see Done): the 73,153 requeued tasks drain through the hourly worker (<code>WORKER_MAX=2000</code>, ~1.5 days). As of 11-26: <strong>1,705,082 records</strong>. Live progress: <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana → biblioHack crawl &amp; enrichment</a>.</p>
+        <p>Coverage is complete since 2026-09-21; since 2026-12-31 the plane runs at a maintenance pace: novedades (<code>@fepu&gt;=2024</code>) and refresh daily, a weekly backlist top-up that re-probes the TITN mark, and canon (weekly) / shelf (daily) resolve under the shared crawl lock. <strong>Back since the 2026-11-26 rebuild</strong> after the 57-day outage (see Done): the 73,153 requeued tasks drain through the hourly worker (<code>WORKER_MAX=2000</code>, ~1.5 days). As of 11-26: <strong>1,705,082 records</strong>. Live progress: <a href="https://grafana.josearcos.me/d/bibliohack-crawl">Grafana → biblioHack crawl &amp; enrichment</a>.</p>
         <div class="meta"><span class="tag t-wip">CONTINUOUS</span></div>
       </div>
 
       <div class="card">
         <h3>Embedding backfill (OpenRouter, most relevant first)</h3>
-        <p>Frozen from 09-30 to 11-26 (the outage, then Hugging Face's 402); running again since 2026-11-26 12:45 UTC on OpenRouter's BGE-M3, ~$1 for the whole backlog. <strong>180,025 of 1,705,100 embedded (10.6%)</strong> after the first run. Measured: Postgres is the bottleneck, not the API — a 64-record batch spends 8–18 s writing (HNSW insert + the record row's indexes) against 1–2 s in the call, ~3.4 records/s. The first 10,000-record run was cut by the 30-min budget at ~6,000, so it now runs <strong>6,000 per 3-hourly run under a 45-min cap</strong> ≈ 48k/day, about a month for the ~1.5M backlog. A faster path exists (bulk-load with the HNSW index dropped, then rebuild it) but takes semantic search and «más como este» offline while it rebuilds — a decision for later.</p>
+        <p>Frozen from 09-30 to 11-26 (the outage, then Hugging Face's 402); running again since 2026-11-26 12:45 UTC on OpenRouter's BGE-M3, ~$1 for the whole backlog. <strong>180,025 of 1,705,100 embedded (10.6%)</strong> after the first run. Measured: Postgres is the bottleneck, not the API — a 64-record batch spends 8–18 s writing (HNSW insert + the record row's indexes) against 1–2 s in the call, ~3.4 records/s. The first 10,000-record run was cut by the 30-min budget at ~6,000, so it now runs <strong>6,000 per 3-hourly run under a 45-min cap</strong> ≈ 48k/day, about a month for the ~1.5M backlog. <strong>Slowed to 500 a day on 2026-12-31</strong> at 900,329 embedded (52%): the most relevant half is done, and a bigger HNSW index would no longer fit in <code>shared_buffers</code> with the rest of the hot set. A faster path exists (bulk-load with the HNSW index dropped, then rebuild it) but takes semantic search and «más como este» offline while it rebuilds — a decision for later.</p>
         <div class="meta"><span class="tag t-wip">CONTINUOUS · WATCH</span></div>
       </div>
 

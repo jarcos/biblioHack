@@ -129,7 +129,7 @@ OPAC stay the source of truth for <em>what the libraries actually hold</em>.</p>
   <code>ol_rating_count</code>, migration <code>0017</code>).</li>
 </ul>
 <p>C0–C2 touch the OPAC zero times; only C3 resolve does. As of 2026-06-21 the
-two crawl-plane jobs (<code>canon_seed</code> monthly, <code>canon_resolve</code> 4-hourly) are baked
+two crawl-plane jobs (<code>canon_seed</code> monthly, <code>canon_resolve</code> weekly) are baked
 into the running crawler container and a one-off bootstrap has run in
 production: <strong>~1,210 seed works</strong> (705 new + 487 updated from Wikidata, plus 18
 award fallbacks), <strong>28 matched</strong> to mirror holdings (~5.7%), all via
@@ -289,8 +289,8 @@ Target seed size: a few thousand → low tens of thousands of works.</p>
 <li><strong>Seed refresh</strong> — off-OPAC, monthly (<code>canon_seed</code> job, <code>0 5 1 * *</code>):
   <code>refresh-seed</code> → <code>refresh-awards</code> → <code>match</code> (hits WDQS / OL, own flock, no OPAC
   budget). <strong>Scheduled &amp; live since 2026-06-21.</strong></li>
-<li><strong>Canon acquisition</strong> — on-OPAC, 4-hourly (<code>canon_resolve</code> job, <code>50 */4 * * *</code>,
-  clear of the other crawl ticks): <code>match</code> then <code>resolve --max $CANON_RESOLVE_MAX</code>
+<li><strong>Canon acquisition</strong> — on-OPAC, weekly since 2026-12-31, 4-hourly before (<code>canon_resolve</code> job,
+  <code>0 10 * * 3</code>, clear of the other crawl ticks): <code>match</code> then <code>resolve --max $CANON_RESOLVE_MAX</code>
   (default 150). Shares the polite 1 req/s budget and the crawl flock so it can't
   starve novedades or raise <code>CRAWL_RATE</code>. <strong>Scheduled &amp; live since 2026-06-21.</strong></li>
 <li>Both ship in the <strong>crawler image</strong> → need the manual NAS rebuild, not CD. The

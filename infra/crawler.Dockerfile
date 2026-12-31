@@ -1,8 +1,9 @@
 # biblioHack — autonomous crawler container (the NAS compute plane).
 #
 # Runs the Scrapling/Camoufox OPAC crawler on a schedule via supercronic:
-#   nightly  discover + worker   → catalogue growth (novedades)
-#   hourly   refresh             → fresh availability snapshots
+#   daily    discover + worker   → catalogue growth (novedades)
+#   daily    refresh             → fresh availability snapshots
+#   … the rest of the timetable is infra/crawler/crontab
 #
 # Deliberately NOT part of docker-compose.prod.yml: the api/frontend CD must
 # never be blocked by this heavy (Firefox) image build. Brought up once with

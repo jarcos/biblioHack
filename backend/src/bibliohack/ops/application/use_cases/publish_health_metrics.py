@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
     from bibliohack.ops.application.ports import HealthReader, MetricsFile
 
-# The embedding backfill runs every 3 h and the stall alert looks back 6 h,
-# so a 3 h-old count is fresh enough and costs one scan per backfill run.
+# The embedding job runs once a day and the stall alert looks back 28 h, so a
+# 3 h-old count is fresh enough and costs a handful of scans a day.
 RECOUNT_INTERVAL = timedelta(hours=3)
 FAILURE_WINDOW = timedelta(hours=1)
 

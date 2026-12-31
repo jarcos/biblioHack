@@ -39,17 +39,19 @@ groups:
           description: "La base de datos esta en otra revision de Alembic que la que espera la imagen del crawler (ver bibliohack_schema_revision_info). Todos los jobs se niegan a correr hasta reconstruirlo: cd /volume1/docker/bibliohack && docker compose -f docker-compose.crawler.yml up -d --build"
 
       # La senal que mas pronto habria saltado el 30-09: cada registro que
-      # el worker o el refresco persiste deja instantaneas, cada hora.
+      # el worker o el refresco persiste deja instantaneas. Desde el
+      # 31-12-2026 corren una vez al dia cada uno, a 12 h uno de otro: 26 h
+      # sin ninguna son dos pasadas seguidas perdidas.
       - alert: BiblioDisponibilidadSinActualizar
-        expr: time() - bibliohack_availability_last_snapshot_timestamp_seconds > 9 * 3600
+        expr: time() - bibliohack_availability_last_snapshot_timestamp_seconds > 26 * 3600
         for: 15m
         labels:
           severity: critical
           area: bibliohack
           instance: bibliohack-crawler
         annotations:
-          summary: "biblioHack: no entra ninguna instantanea de disponibilidad desde hace mas de 9 h"
-          description: "El worker y el refresco guardan instantaneas cada hora; sin ellas el crawler no esta escribiendo. Mirar docker logs bibliohack-crawler (UndefinedColumn, TIMED OUT, job is still running) y bibliohack catalog requeue-failed --dry-run."
+          summary: "biblioHack: no entra ninguna instantanea de disponibilidad desde hace mas de 26 h"
+          description: "El worker y el refresco guardan instantaneas una vez al dia cada uno (02:00 y 14:00 UTC); sin ellas el crawler no esta escribiendo. Mirar docker logs bibliohack-crawler (UndefinedColumn, TIMED OUT, job is still running) y bibliohack catalog requeue-failed --dry-run."
 
       # De mediados de julio a finales de septiembre el recalculo nocturno se
       # paso del tiempo cada noche sin que nadie lo viera.
@@ -96,21 +98,21 @@ groups:
           summary: "biblioHack: el descubrimiento de {{ $labels.expression }} no avanza con {{ $value | printf \"%.0f\" }} resultados por delante"
           description: "El cursor no se ha movido en 24 h y el OPAC tiene mas resultados. En septiembre de 2026 fue un cambio de marcado del control de pagina siguiente: mirar el aviso absysnet.search.no_next_control en docker logs bibliohack-crawler."
 
-      # El recuento se refresca cada 3 h (es un barrido de la tabla entera),
-      # asi que 7 h sin crecer son al menos dos pasadas del job embed perdidas.
+      # El job embed corre una vez al dia y el recuento se refresca cada 3 h (es
+      # un barrido de la tabla entera), asi que lo normal es crecer cada 24-27 h.
       - alert: BiblioVectoresParados
         expr: |
           (bibliohack_records_total - bibliohack_records_embedded > 0)
           and
-          (bibliohack_records_embedded - bibliohack_records_embedded offset 7h <= 0)
+          (bibliohack_records_embedded - bibliohack_records_embedded offset 28h <= 0)
         for: 1h
         labels:
           severity: warning
           area: bibliohack
           instance: bibliohack-crawler
         annotations:
-          summary: "biblioHack: los vectores no avanzan en 7 h con {{ $value | printf \"%.0f\" }} pendientes"
-          description: "El job embed corre cada 3 h. Mirar docker logs bibliohack-crawler | grep embed (402 Payment Required, batch failed, TIMED OUT) y bibliohack catalog embed-check."
+          summary: "biblioHack: los vectores no avanzan en 28 h con {{ $value | printf \"%.0f\" }} pendientes"
+          description: "El job embed corre cada dia a las 05:45 UTC. Mirar docker logs bibliohack-crawler | grep embed (402 Payment Required, batch failed, TIMED OUT) y bibliohack catalog embed-check."
 
       # Metricas congeladas: el contenedor parado o el fichero sin permisos.
       # Las de arriba siguen envejeciendo (comparan con time()), pero esta

@@ -41,16 +41,16 @@ tests:
               description: "La base de datos esta en otra revision de Alembic que la que espera la imagen del crawler (ver bibliohack_schema_revision_info). Todos los jobs se niegan a correr hasta reconstruirlo: cd /volume1/docker/bibliohack && docker compose -f docker-compose.crawler.yml up -d --build"
 
   # ── Disponibilidad: lo primero que se habria visto el 30-09 ──────────
-  # Instantaneas congeladas en t=0: a las 9 h pasa el umbral y a las 9h15m dispara.
+  # Instantaneas congeladas en t=0: a las 26 h pasa el umbral y a las 26h15m dispara.
   - interval: 5m
     input_series:
       - series: 'bibliohack_availability_last_snapshot_timestamp_seconds{job="node-exporter",instance="node-exporter:9100"}'
-        values: "0x200"
+        values: "0x340"
     alert_rule_test:
-      - eval_time: 9h
+      - eval_time: 26h
         alertname: BiblioDisponibilidadSinActualizar
         exp_alerts: []
-      - eval_time: 9h20m
+      - eval_time: 26h20m
         alertname: BiblioDisponibilidadSinActualizar
         exp_alerts:
           - exp_labels:
@@ -59,8 +59,21 @@ tests:
               job: node-exporter
               instance: bibliohack-crawler
             exp_annotations:
-              summary: "biblioHack: no entra ninguna instantanea de disponibilidad desde hace mas de 9 h"
-              description: "El worker y el refresco guardan instantaneas cada hora; sin ellas el crawler no esta escribiendo. Mirar docker logs bibliohack-crawler (UndefinedColumn, TIMED OUT, job is still running) y bibliohack catalog requeue-failed --dry-run."
+              summary: "biblioHack: no entra ninguna instantanea de disponibilidad desde hace mas de 26 h"
+              description: "El worker y el refresco guardan instantaneas una vez al dia cada uno (02:00 y 14:00 UTC); sin ellas el crawler no esta escribiendo. Mirar docker logs bibliohack-crawler (UndefinedColumn, TIMED OUT, job is still running) y bibliohack catalog requeue-failed --dry-run."
+
+  # Una sola pasada perdida (24 h entre instantaneas): no dispara.
+  - interval: 5m
+    input_series:
+      - series: 'bibliohack_availability_last_snapshot_timestamp_seconds{job="node-exporter",instance="node-exporter:9100"}'
+        values: "0x287 86400x60"
+    alert_rule_test:
+      - eval_time: 23h55m
+        alertname: BiblioDisponibilidadSinActualizar
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: BiblioDisponibilidadSinActualizar
+        exp_alerts: []
 
   # Al dia: la instantanea avanza con el reloj, nunca dispara.
   - interval: 5m
@@ -179,18 +192,18 @@ tests:
         exp_alerts: []
 
   # ── Vectores parados ───────────────────────────────────────────────
-  # El recuento se refresca cada 3 h; si en 7 h no ha crecido y quedan pendientes, dispara.
+  # El job corre una vez al dia; si en 28 h no ha crecido y quedan pendientes, dispara.
   - interval: 5m
     input_series:
       - series: 'bibliohack_records_total{job="node-exporter",instance="node-exporter:9100"}'
-        values: "1705100x110"
+        values: "1705100x380"
       - series: 'bibliohack_records_embedded{job="node-exporter",instance="node-exporter:9100"}'
-        values: "174009x110"
+        values: "174009x380"
     alert_rule_test:
-      - eval_time: 7h
+      - eval_time: 28h
         alertname: BiblioVectoresParados
         exp_alerts: []
-      - eval_time: 8h
+      - eval_time: 29h5m
         alertname: BiblioVectoresParados
         exp_alerts:
           - exp_labels:
@@ -199,18 +212,21 @@ tests:
               job: node-exporter
               instance: bibliohack-crawler
             exp_annotations:
-              summary: "biblioHack: los vectores no avanzan en 7 h con 1531091 pendientes"
-              description: "El job embed corre cada 3 h. Mirar docker logs bibliohack-crawler | grep embed (402 Payment Required, batch failed, TIMED OUT) y bibliohack catalog embed-check."
+              summary: "biblioHack: los vectores no avanzan en 28 h con 1531091 pendientes"
+              description: "El job embed corre cada dia a las 05:45 UTC. Mirar docker logs bibliohack-crawler | grep embed (402 Payment Required, batch failed, TIMED OUT) y bibliohack catalog embed-check."
 
-  # Avanzando cada 3 h: no dispara.
+  # Avanzando una vez al dia, con el recuento hasta 3 h tarde: no dispara.
   - interval: 5m
     input_series:
       - series: 'bibliohack_records_total{job="node-exporter",instance="node-exporter:9100"}'
-        values: "1705100x144"
+        values: "1705100x900"
       - series: 'bibliohack_records_embedded{job="node-exporter",instance="node-exporter:9100"}'
-        values: "174009x35 180025x35 186000x35 192000x35"
+        values: "174009x287 174509x323 175009x287"
     alert_rule_test:
-      - eval_time: 12h
+      - eval_time: 50h45m
+        alertname: BiblioVectoresParados
+        exp_alerts: []
+      - eval_time: 70h
         alertname: BiblioVectoresParados
         exp_alerts: []
 
@@ -218,11 +234,11 @@ tests:
   - interval: 5m
     input_series:
       - series: 'bibliohack_records_total{job="node-exporter",instance="node-exporter:9100"}'
-        values: "1705100x144"
+        values: "1705100x400"
       - series: 'bibliohack_records_embedded{job="node-exporter",instance="node-exporter:9100"}'
-        values: "1705100x144"
+        values: "1705100x400"
     alert_rule_test:
-      - eval_time: 12h
+      - eval_time: 32h
         alertname: BiblioVectoresParados
         exp_alerts: []
 
