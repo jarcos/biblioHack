@@ -1,7 +1,7 @@
 """User-followed branches join table (Libraries milestone — phase L1).
 
 Lets a user follow one or more RBPA branches (see
-``docs/design/relevance-and-libraries.html`` → Phase L / L1). The follow set
+``docs/architecture/search-and-recommendations.md``). The follow set
 later scopes browse/search/recommendations to «my libraries → province → full».
 
 - PK ``(user_id, branch_code)`` — a user follows each branch at most once.

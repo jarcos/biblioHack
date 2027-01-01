@@ -1,7 +1,7 @@
 #!/bin/sh
 # WAKE UP: undo hibernate.sh and bring the crawler back at its previous pace.
 # Runs on the NAS from the project directory (`make wake` pipes it over ssh).
-# Idempotent. Runbook: docs/ops/hibernation-runbook.md.
+# Idempotent. Runbook: docs/operations/hibernation.md.
 #
 #   sh wake.sh --dry-run
 #   sh wake.sh [--warmup SECS]

@@ -3,7 +3,7 @@
 A small, hand-kept list of canonical Spanish-language works by major literary
 award (Nobel, Cervantes). It exists so the canon seed *guarantees* the marquee
 names even if a Wikidata edge is missing or the WDQS notability floor filters a
-work out (see ``docs/design/canon-import.md`` → "Curated award seed"). These are
+work out (see ``docs/architecture/catalogue-ingest.md``). These are
 facts (winners/works), not copyrightable content.
 
 Implemented as a typed Python list rather than the design's suggested YAML so it

@@ -39,7 +39,7 @@ runaway title can't flatten everyone else. Components that are already ratios
 
 **Canon boost (Phase C2 + C4).** On top of the four-component blend sits a
 *positive-only* canon term: records the canon seed matched (a classic the RBPA
-actually holds — see ``docs/design/canon-import.md``) get a small, capped
+actually holds — see ``docs/architecture/catalogue-ingest.md``) get a small, capped
 **additive** lift. It is applied *after* the blend, not mixed into it, so a
 non-canon record is never penalised (the term is 0 for it) and a single award
 can't dominate the four real signals. The lift blends base (just for being a

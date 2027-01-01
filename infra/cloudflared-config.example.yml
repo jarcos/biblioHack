@@ -13,9 +13,9 @@
 # ── If your tunnel is DASHBOARD MANAGED (cloudflared runs with a token, no
 #    local config.yml): add these as Public Hostnames in
 #    Zero Trust → Networks → Tunnels → synology-nas → Public Hostnames:
-#       biblio.josearcos.me   Path: /api/*   →  http://bibliohack-api:8000
+#       biblio.josearcos.me   Path: ^/(api|catalog|healthz)  →  http://bibliohack-api:8000
 #       biblio.josearcos.me   (no path)      →  http://bibliohack-frontend:4321
-#    (Order matters — the /api rule must be listed above the catch-all one.)
+#    (Order matters — the api rule must be listed above the catch-all one.)
 #
 # DNS: adding the hostname in the dashboard auto-creates the proxied CNAME.
 # For the config-file path, add it manually in Cloudflare DNS:
@@ -32,9 +32,9 @@ credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
 
 ingress:
   # ── biblioHack ────────────────────────────────────────────────
-  # API first: same hostname, /api/* path routed to the FastAPI service.
+  # API first: same hostname, its paths routed to the FastAPI service.
   - hostname: biblio.josearcos.me
-    path: ^/api/.*
+    path: ^/(api|catalog|healthz)
     service: http://bibliohack-api:8000
   # Everything else on that hostname goes to the Astro frontend.
   - hostname: biblio.josearcos.me

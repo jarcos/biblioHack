@@ -1,4 +1,4 @@
-"""Ports for the covers context (ARCHITECTURE.md §7.5.3).
+"""Ports for the covers context (docs/architecture/catalogue-ingest.md, «Covers»).
 
 The resolution use case depends only on these; concrete adapters
 (OpenLibrary provider, Pillow processor, filesystem/MinIO store, Postgres

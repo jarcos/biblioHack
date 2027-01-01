@@ -41,7 +41,7 @@ class PostgresScrapeTaskRepository:
         self._session = session
         # How far ahead a record's next availability re-scrape is scheduled
         # when it's parsed. Single interval for now; tiering (hot daily /
-        # stable monthly, ARCHITECTURE §6.8) is a follow-up.
+        # stable monthly, docs/architecture/catalogue-ingest.md) is a follow-up.
         self._refresh_interval = refresh_interval
 
     # ───────────────────────────────────────────────────────────

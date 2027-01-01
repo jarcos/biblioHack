@@ -1,8 +1,7 @@
 """Branch geo/contact enrichment (Libraries milestone — phase L0).
 
 Adds the nullable branch fields the Libraries milestone needs to let users
-follow a branch by proximity (see ``docs/design/relevance-and-libraries.html``
-→ Phase L / L0): ``address``, ``lat``, ``lng``, ``url``, ``phone``,
+follow a branch by proximity (see ``docs/architecture/search-and-recommendations.md``): ``address``, ``lat``, ``lng``, ``url``, ``phone``,
 ``opening_hours``.
 
 It also backfills the two columns that already existed but were always NULL,

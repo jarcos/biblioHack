@@ -15,15 +15,17 @@ La puerta completa, la misma que corre CI:
 make check
 ```
 
-Es `backend-check` + `frontend-check` + `docs-check`. Si necesitas
+Es `backend-check` + `frontend-check` + `docs-check` + `monitoring-check`. Si necesitas
 aislar, los trozos son:
 
 - `make backend-check` — `ruff format --check .`, `ruff check .`,
   `mypy src`, `pytest` (con cobertura).
 - `make frontend-check` — prettier-check, eslint, astro check + tsc,
   vitest.
-- `make docs-check` — falla si `docs/site/` no está regenerado. Se
-  arregla con `make docs`, **no** editando el HTML a mano.
+- `make docs-check` — falla si `docs/site/` no está regenerado o si hay un
+  enlace roto. Lo primero se arregla con `make docs`, **no** editando el
+  HTML a mano.
+- `make monitoring-check` — reglas de alertas y sus tests (Docker).
 
 ## La trampa de la cobertura
 

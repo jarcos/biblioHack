@@ -1,7 +1,7 @@
 """Canon seed table (phase C0).
 
 Lands ``canon_seed`` — the curated "works worth having" list that drives canon
-import (see ``docs/design/canon-import.md`` and ``catalog.domain.canon``). It is
+import (see ``docs/architecture/catalogue-ingest.md`` and ``catalog.domain.canon``). It is
 deliberately NOT a catalogue record: external knowledge bases (Wikidata, award
 lists, Open Library) seed *which* works are canonical, while the live OPAC stays
 the source of truth for *what the libraries hold*. Identity is

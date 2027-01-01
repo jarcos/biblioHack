@@ -1,7 +1,6 @@
 """ResolveCanonSeed — ask the OPAC whether the RBPA holds an unmatched classic (C3).
 
-The demand-driven acquisition step (see ``docs/design/canon-import.md`` →
-"Pipeline" / "Ops"). For each canon-seed work the C1 matcher *couldn't* find in
+The demand-driven acquisition step (see ``docs/architecture/catalogue-ingest.md``). For each canon-seed work the C1 matcher *couldn't* find in
 the mirror, query the live OPAC by ISBN — the precise, confirmed key
 (``isbn_expert_expression`` → MARC tag 020). If the RBPA holds it, seed the
 returned TITN(s) into ``scrape_tasks`` so the **existing** scrape worker ingests

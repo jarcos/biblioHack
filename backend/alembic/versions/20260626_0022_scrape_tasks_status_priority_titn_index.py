@@ -1,6 +1,6 @@
 """Composite index on scrape_tasks (status, priority, titn) for the backlist claim.
 
-M7's backlist sweep (`docs/design/m7-backlist-crawl.md`) seeds the whole TITN
+M7's backlist sweep (`docs/architecture/catalogue-ingest.md`) seeds the whole TITN
 space — up to ~2.66M `discovered` rows — at a lower priority than novedades.
 The worker claims with
 ``WHERE status='discovered' ORDER BY priority, titn ... FOR UPDATE SKIP LOCKED``

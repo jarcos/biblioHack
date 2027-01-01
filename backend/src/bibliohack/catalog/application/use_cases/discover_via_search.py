@@ -1,6 +1,6 @@
 """DiscoverViaExpertQuery — seed `scrape_tasks` from an AbsysNET expert query.
 
-The "novedades" discovery path (ARCHITECTURE.md §6.2, "expert-query slicing"):
+The "novedades" discovery path (docs/architecture/catalogue-ingest.md):
 run a publication-year query against the OPAC, collect the result TITNs, and
 seed them as `discovered` tasks for the worker to ingest. Complements the
 exhaustive TITN-range seeding (`SeedDiscoveredTasks`) — this is how we fill

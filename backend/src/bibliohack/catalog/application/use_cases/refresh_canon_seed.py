@@ -1,6 +1,6 @@
 """RefreshCanonSeed — pull the canon list from a source and upsert it (C0).
 
-Off the OPAC path entirely (see ``docs/design/canon-import.md`` → "Ops"). It
+Off the OPAC path entirely (see ``docs/architecture/catalogue-ingest.md``). It
 streams clean :class:`CanonSeedWork` objects from a :class:`CanonSeedSource`
 (Wikidata today) and upserts them in batches, keyed by ``(source, source_ref)``
 so re-running is idempotent: a monthly refresh updates works in place and adds

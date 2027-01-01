@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     # copy status (1 GB): 4.5 GB, and prod has 4.
     prewarm_catalogue_heap: bool = False
 
-    # ───── Hibernation (docs/ops/hibernation-runbook.md) ─────
+    # ───── Hibernation (docs/operations/hibernation.md) ─────
     # Set while the project is paused (crawler off): the web shows «datos
     # congelados desde <fecha>» because availability stops being reliable.
     frozen_since: date | None = None

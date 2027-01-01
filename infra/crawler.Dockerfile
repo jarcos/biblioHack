@@ -8,7 +8,7 @@
 # Deliberately NOT part of docker-compose.prod.yml: the api/frontend CD must
 # never be blocked by this heavy (Firefox) image build. Brought up once with
 # `docker compose -f docker-compose.crawler.yml up -d --build`; restart
-# policy keeps it alive across NAS reboots. See ARCHITECTURE.md §10.
+# policy keeps it alive across NAS reboots. See docs/operations/deployment.md.
 #
 # Build (on the NAS, from /volume1/docker/bibliohack):
 #   docker compose -f docker-compose.crawler.yml build   # uses network: host

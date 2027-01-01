@@ -2,12 +2,11 @@
 # biblioHack — production compose for the Synology NAS ("Home-NAS")
 #
 # This is the PUBLIC-FACING READ + SERVE PLANE only:
-#   postgres + api + frontend + minio
+#   postgres + redis + api + import-worker + frontend + minio
 #
-# The heavy compute — the Scrapling/Camoufox crawl worker and the BGE-M3
-# embedder — deliberately does NOT run here. Those run on a separate box
-# (a mini-PC or your Mac) and reach this Postgres over Tailscale/LAN. See
-# `docker-compose.worker.yml` (off-NAS) and ARCHITECTURE.md §10.
+# The crawler runs on the same NAS from docker-compose.crawler.yml, kept apart
+# so its heavy image can't block a deploy. Embeddings are hosted, never local.
+# See docs/architecture/overview.md and docs/operations/deployment.md.
 #
 # Public access: the existing `synology-nas` Cloudflare Tunnel adds a public
 # hostname `biblio.josearcos.me`. cloudflared resolves `bibliohack-frontend`
@@ -15,11 +14,12 @@
 # exactly how it already reaches the `wordpress` container. No host ports are
 # published to the internet; TLS is terminated at Cloudflare's edge.
 #
-# Deploy on the NAS (Container Manager or CLI) from /volume1/docker/bibliohack:
-#   docker compose -f docker-compose.prod.yml up -d --build
+# CI deploys it on a green push to main. By hand, from /volume1/docker/bibliohack,
+# go through infra/deploy/compose.sh, which respects hibernation:
+#   . infra/deploy/compose.sh && $DC up -d --build
 #
 # Requires a populated .env in the same dir (see .env.example) with at least:
-#   POSTGRES_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD
+#   POSTGRES_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD, NAS_BIND_IP
 # ───────────────────────────────────────────────────────────────
 
 services:
@@ -41,7 +41,7 @@ services:
     shm_size: 2gb
     # Techo de memoria (hibernacion, 18-12-2026): holgado a proposito. Cubre
     # shared_buffers 6 GB + shm 2 GB + backends; es una red de seguridad, no un
-    # ajuste fino. Calibrar con `docker stats` (docs/ops/hibernation-runbook.md).
+    # ajuste fino. Calibrar con `docker stats` (docs/operations/hibernation.md).
     # 8 -> 10 GB al subir shared_buffers a 6 (18-12-2026; el NAS tiene 20 GB).
     mem_limit: 10g
     # Memoria de Postgres (12-12-2026). Con los 128 MB por defecto, el indice
@@ -283,8 +283,8 @@ services:
       - tunnel # so cloudflared can reach http://bibliohack-frontend:4321
 
   minio:
-    # Content-addressed cover store (ARCHITECTURE.md §7.5). Storage only for
-    # now — covers serving (M2.5) will proxy /covers/* to a read-only bucket.
+    # Provisioned for covers but unused: they are served from the shared folder
+    # /covers (docs/architecture/catalogue-ingest.md, «Covers»).
     image: minio/minio:latest
     container_name: bibliohack-minio
     restart: unless-stopped

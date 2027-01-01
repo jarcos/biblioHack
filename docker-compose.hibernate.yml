@@ -6,7 +6,7 @@
 # Never by hand: `make hibernate` / `make wake` (infra/deploy/hibernate.sh,
 # wake.sh) apply it, and while the marker file `.hibernating` exists, CI's
 # deploy applies it too (infra/deploy/compose.sh) so a push cannot wake the
-# system by accident. Runbook: docs/ops/hibernation-runbook.md.
+# system by accident. Runbook: docs/operations/hibernation.md.
 #
 # What it does: keeps Postgres + redis + api + frontend, with the least memory
 # that still serves browse / keyword search / the book page; takes the paid

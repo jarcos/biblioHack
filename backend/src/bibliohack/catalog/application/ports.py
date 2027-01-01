@@ -264,7 +264,7 @@ class DiscoveryCursorRepository(Protocol):
 class TaskState(StrEnum):
     """Lifecycle state of a `scrape_tasks` row.
 
-    The state machine is documented in `ARCHITECTURE.md` §6.7:
+    The state machine is documented in docs/architecture/catalogue-ingest.md:
 
         discovered → fetched → parsed
                         │
