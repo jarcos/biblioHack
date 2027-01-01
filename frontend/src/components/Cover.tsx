@@ -12,6 +12,10 @@ import { printedTitle } from "@/lib/title";
  * — framed / banded / classic — so every book is recognisable at a glance
  * and a shelf of fallbacks still breathes.
  *
+ * Every measure is a share of the cover's width (`cqi`), because the same jacket
+ * is drawn 44 px wide in the search results and 280 px wide on a record's page.
+ * The title takes the largest letter with which it fits whole.
+ *
  * Colors are intentionally literal hex (cloth dyes, not UI tokens): the
  * jackets read the same in light and dark themes, like real books do.
  * Deterministic and hook-free, so it server-renders in Astro islands
@@ -53,12 +57,53 @@ function hash(s: string): number {
   return h;
 }
 
-const clamp = (lines: number): CSSProperties => ({
-  display: "-webkit-box",
-  WebkitLineClamp: lines,
-  WebkitBoxOrient: "vertical",
-  overflow: "hidden",
-});
+/** Widths of the average letter, in em: Spectral semibold, and Plex Sans in spaced capitals. */
+const TITLE_LETTER = 0.56;
+const AUTHOR_LETTER = 0.8;
+const LINE = 1.14;
+const TITLE_SIZES = { max: 14, min: 6 };
+const AUTHOR_SIZES = { max: 7, min: 4.5 };
+
+/** How many lines `text` takes when each holds `letters`; Infinity if a word doesn't fit. */
+function linesOf(text: string, letters: number): number {
+  let lines = 1;
+  let used = 0;
+  for (const word of text.split(/\s+/)) {
+    if (word.length > letters) return Infinity;
+    const next = used === 0 ? word.length : used + 1 + word.length;
+    if (next > letters) {
+      lines += 1;
+      used = word.length;
+    } else {
+      used = next;
+    }
+  }
+  return lines;
+}
+
+/** The largest letter, in cqi, with which `text` fits in a box of `width` × `height` cqi. */
+function fit(
+  text: string,
+  box: { width: number; height: number },
+  sizes: { max: number; min: number },
+  letter: number,
+): CSSProperties {
+  let size = sizes.max;
+  const fits = (): boolean =>
+    linesOf(text, box.width / (size * letter)) * size * LINE <= box.height;
+  while (size > sizes.min && !fits()) size -= 0.5;
+  return {
+    fontSize: `${size}cqi`,
+    lineHeight: LINE,
+    // Only what doesn't fit even in the smallest letter is cut.
+    overflowWrap: "anywhere",
+    display: "-webkit-box",
+    WebkitLineClamp: Math.max(1, Math.floor(box.height / (size * LINE))),
+    WebkitBoxOrient: "vertical",
+    overflow: "hidden",
+    flexShrink: 0,
+  };
+}
 
 export function Cover({ title, author, ratio = 0.66, className }: Props): ReactElement {
   const safeTitle = printedTitle(title) || "Sin título";
@@ -67,195 +112,146 @@ export function Cover({ title, author, ratio = 0.66, className }: Props): ReactE
   const p = PALETTES[h % PALETTES.length] as Palette;
   const variant = Math.floor(h / 7) % 3;
   const shelfmark = `${(h % 900) + 100}.${(Math.floor(h / 13) % 90) + 10}`;
+  // «Beckett, Samuel (1906-1989)»: the dates don't go on a cover.
+  const printedAuthor = safeAuthor.replace(/\s*\(.*$/, "") || safeAuthor;
 
-  const jacket: CSSProperties = {
-    position: "relative",
-    width: "100%",
-    aspectRatio: String(ratio),
-    borderRadius: "3px 5px 5px 3px",
-    overflow: "hidden",
-    background: p.bg,
-    boxShadow: `inset 6px 0 0 ${p.spine}, inset 7px 0 6px -4px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.12)`,
-    fontFamily: "'Spectral', Georgia, serif",
-    color: p.text,
-    display: "flex",
-    flexDirection: "column",
+  // The framed layout loses some width to its frame.
+  const width = variant === 0 ? 62 : 73;
+  const titleStyle: CSSProperties = {
+    ...fit(safeTitle, { width, height: 100 / ratio - 73 }, TITLE_SIZES, TITLE_LETTER),
+    fontWeight: 600,
+    letterSpacing: "-.01em",
   };
-
-  const sheen: CSSProperties = {
-    position: "absolute",
-    inset: 0,
-    background: "radial-gradient(120% 90% at 80% 0%, rgba(255,255,255,.10), rgba(0,0,0,.16))",
-    pointerEvents: "none",
-  };
-
   const authorStyle: CSSProperties = {
+    ...fit(printedAuthor, { width, height: 17 }, AUTHOR_SIZES, AUTHOR_LETTER),
     fontFamily: "'IBM Plex Sans', sans-serif",
-    letterSpacing: ".13em",
+    letterSpacing: ".1em",
     textTransform: "uppercase",
     opacity: 0.82,
-    ...clamp(2),
+  };
+  const labelStyle: CSSProperties = {
+    fontFamily: "'IBM Plex Mono', monospace",
+    fontSize: "4cqi",
+    lineHeight: 1.5,
+    letterSpacing: ".2em",
+    whiteSpace: "nowrap",
+    opacity: 0.6,
   };
 
   return (
     <div
       className={className}
-      style={jacket}
+      style={{
+        containerType: "inline-size",
+        position: "relative",
+        width: "100%",
+        aspectRatio: String(ratio),
+        borderRadius: "3px 5px 5px 3px",
+        overflow: "hidden",
+      }}
       role="img"
       aria-label={`${safeTitle} — ${safeAuthor}`}
     >
-      <div style={sheen} />
-
-      {variant === 0 && (
-        /* Framed — centred title inside a hairline frame */
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          background: p.bg,
+          boxShadow: `inset 3cqi 0 0 ${p.spine}, inset 3.5cqi 0 3cqi -2cqi rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.12)`,
+          fontFamily: "'Spectral', Georgia, serif",
+          color: p.text,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
         <div
           style={{
-            position: "relative",
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            textAlign: "center",
-            padding: "14% 12% 12% calc(12% + 6px)",
+            position: "absolute",
+            inset: 0,
+            background:
+              "radial-gradient(120% 90% at 80% 0%, rgba(255,255,255,.10), rgba(0,0,0,.16))",
+            pointerEvents: "none",
           }}
-        >
+        />
+
+        {variant === 0 && (
+          /* Framed — centred title inside a hairline frame */
           <div
             style={{
-              width: "100%",
+              position: "relative",
+              flex: 1,
+              margin: "12cqi 10cqi 12cqi 14cqi",
               border: `1px solid ${p.rule}`,
               borderRadius: "2px",
-              flex: 1,
               display: "flex",
               flexDirection: "column",
               justifyContent: "center",
               alignItems: "center",
-              gap: "8%",
-              padding: "10% 8%",
+              textAlign: "center",
+              gap: "5cqi",
             }}
           >
-            <div
-              style={{
-                fontFamily: "'IBM Plex Mono', monospace",
-                fontSize: "0.5rem",
-                letterSpacing: ".22em",
-                opacity: 0.6,
-              }}
-            >
-              BIBLIOHACK
-            </div>
-            <div
-              className="font-serif"
-              style={{
-                fontWeight: 600,
-                fontSize: "1.02rem",
-                lineHeight: 1.14,
-                letterSpacing: "-.01em",
-                ...clamp(4),
-              }}
-            >
-              {safeTitle}
-            </div>
-            <div style={{ width: "22px", height: "1px", background: p.rule }} />
-            <div style={{ fontSize: "0.6rem", letterSpacing: ".14em", ...authorStyle }}>
-              {safeAuthor}
-            </div>
+            <div style={labelStyle}>BIBLIOHACK</div>
+            <div style={{ ...titleStyle, width: `${width}cqi` }}>{safeTitle}</div>
+            <div style={{ width: "12cqi", height: "1px", flexShrink: 0, background: p.rule }} />
+            <div style={{ ...authorStyle, width: `${width}cqi` }}>{printedAuthor}</div>
           </div>
-        </div>
-      )}
+        )}
 
-      {variant === 1 && (
-        /* Banded — spine-color title band across the top */
-        <div
-          style={{
-            position: "relative",
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            paddingLeft: "6px",
-          }}
-        >
+        {variant === 1 && (
+          /* Banded — spine-color title band across the top */
           <div
             style={{
-              background: p.spine,
-              padding: "16% 12% 14% 12%",
+              position: "relative",
+              flex: 1,
               display: "flex",
               flexDirection: "column",
-              gap: "6px",
-              boxShadow: "0 1px 0 rgba(255,255,255,.08)",
+              justifyContent: "space-between",
+              paddingLeft: "3cqi",
             }}
           >
             <div
               style={{
-                fontFamily: "'IBM Plex Mono', monospace",
-                fontSize: "0.5rem",
-                letterSpacing: ".2em",
-                opacity: 0.65,
+                background: p.spine,
+                padding: "14cqi 10cqi 12cqi 14cqi",
+                display: "flex",
+                flexDirection: "column",
+                gap: "4cqi",
+                boxShadow: "0 1px 0 rgba(255,255,255,.08)",
               }}
             >
-              ESPEJO · RBPA
+              <div style={labelStyle}>ESPEJO · RBPA</div>
+              <div style={titleStyle}>{safeTitle}</div>
             </div>
-            <div
-              className="font-serif"
-              style={{
-                fontWeight: 600,
-                fontSize: "1.05rem",
-                lineHeight: 1.12,
-                letterSpacing: "-.01em",
-                ...clamp(4),
-              }}
-            >
-              {safeTitle}
-            </div>
+            <div style={{ ...authorStyle, margin: "0 10cqi 10cqi 14cqi" }}>{printedAuthor}</div>
           </div>
-          <div style={{ flex: 1 }} />
-          <div style={{ fontSize: "0.62rem", padding: "0 12% 14% 12%", ...authorStyle }}>
-            {safeAuthor}
-          </div>
-        </div>
-      )}
+        )}
 
-      {variant === 2 && (
-        /* Classic — shelfmark, top-aligned title, rule + dot ornament */
-        <div
-          style={{
-            position: "relative",
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            padding: "16% 12% 13% calc(12% + 6px)",
-          }}
-        >
+        {variant === 2 && (
+          /* Classic — shelfmark, top-aligned title, rule + dot ornament */
           <div
             style={{
-              fontFamily: "'IBM Plex Mono', monospace",
-              fontSize: "0.5rem",
-              letterSpacing: ".2em",
-              opacity: 0.6,
-              marginBottom: "9%",
+              position: "relative",
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              padding: "14cqi 10cqi 10cqi 17cqi",
             }}
           >
-            N.º {shelfmark}
+            <div style={{ ...labelStyle, marginBottom: "5cqi" }}>N.º {shelfmark}</div>
+            <div style={titleStyle}>{safeTitle}</div>
+            <div
+              style={{ display: "flex", alignItems: "center", gap: "4cqi", margin: "6cqi 0 auto" }}
+            >
+              <div style={{ width: "14cqi", height: "1px", background: p.rule }} />
+              <div
+                style={{ width: "2cqi", height: "2cqi", borderRadius: "50%", background: p.rule }}
+              />
+            </div>
+            <div style={authorStyle}>{printedAuthor}</div>
           </div>
-          <div
-            className="font-serif"
-            style={{
-              fontWeight: 600,
-              fontSize: "1.12rem",
-              lineHeight: 1.12,
-              letterSpacing: "-.015em",
-              ...clamp(4),
-            }}
-          >
-            {safeTitle}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", margin: "9% 0" }}>
-            <div style={{ width: "26px", height: "1px", background: p.rule }} />
-            <div style={{ width: "3px", height: "3px", borderRadius: "50%", background: p.rule }} />
-          </div>
-          <div style={{ flex: 1 }} />
-          <div style={{ fontSize: "0.64rem", ...authorStyle }}>{safeAuthor}</div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
