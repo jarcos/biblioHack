@@ -156,6 +156,24 @@ def test_a_lasting_failure_survives_the_retries() -> None:
     assert sum(waits) >= 360
 
 
+# ── gate ───────────────────────────────────────────────────────
+
+
+def test_the_deploy_gate_passes_on_a_serving_catalogue(site: FakeSite) -> None:
+    assert watch.gate(site.url, sleep=lambda _: None) == 0
+
+
+def test_the_deploy_gate_fails_without_a_database_and_opens_no_issue(
+    site: FakeSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.routes[BROWSE] = (500, "")
+    monkeypatch.setattr(watch, "gh", lambda _args: pytest.fail("the gate must not touch issues"))
+    waits: list[float] = []
+
+    assert watch.gate(site.url, sleep=waits.append) == 1
+    assert sum(waits) >= 360  # outlasts a cold start
+
+
 # ── decide ─────────────────────────────────────────────────────
 
 

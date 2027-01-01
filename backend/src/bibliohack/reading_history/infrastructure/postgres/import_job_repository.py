@@ -18,6 +18,8 @@ from bibliohack.reading_history.domain.import_job import ImportJobStatus
 from bibliohack.reading_history.infrastructure.postgres.models import ImportJobModel
 
 if TYPE_CHECKING:
+    from datetime import timedelta
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from bibliohack.reading_history.application.use_cases.import_shelf import ImportStats
@@ -85,6 +87,29 @@ class PostgresImportJobRepository:
                 finished_at=datetime.now(UTC),
             )
         )
+
+    async def requeue_interrupted(self, *, max_age: timedelta) -> list[str]:
+        unfinished = (ImportJobStatus.QUEUED.value, ImportJobStatus.RUNNING.value)
+        now = datetime.now(UTC)
+        await self._session.execute(
+            update(ImportJobModel)
+            .where(
+                ImportJobModel.status.in_(unfinished),
+                ImportJobModel.created_at < now - max_age,
+            )
+            .values(
+                status=ImportJobStatus.FAILED.value,
+                error="se interrumpió antes de terminar",
+                finished_at=now,
+            )
+        )
+        rows = await self._session.execute(
+            update(ImportJobModel)
+            .where(ImportJobModel.status.in_(unfinished))
+            .values(status=ImportJobStatus.QUEUED.value, started_at=None)
+            .returning(ImportJobModel.id)
+        )
+        return [str(job_id) for job_id in rows.scalars()]
 
     async def get_view(self, job_id: str, *, user_id: str) -> ImportJobView | None:
         try:

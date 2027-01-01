@@ -1,7 +1,7 @@
 """Watch the public catalogue from outside the NAS and tell José when it is down.
 
-Run by .github/workflows/catalogue-watch.yml every half hour. Standard library
-only, plus the `gh` CLI that GitHub's runners ship with.
+Run by .github/workflows/catalogue-watch.yml every half hour, and with `--gate`
+by the deploy job of ci.yml as its last step. Standard library only, plus the `gh` CLI that GitHub's runners ship with.
 
 Why outside: from 2026-12-19 to 12-30 Postgres was down and nothing said so.
 The Prometheus alerts live on the NAS and hibernation silences them; /healthz
@@ -201,8 +201,21 @@ def run(problems: list[str], issues: Issues, now: datetime) -> int:
     return 0
 
 
+def gate(base_url: str, sleep: Callable[[float], None] = time.sleep) -> int:
+    """The last step of a deploy: same probe, no issue, and the exit code decides.
+
+    It asks more often than the watch, over the same six minutes: someone is
+    waiting, and a warm deploy answers at once.
+    """
+    problems = probe_until_healthy(lambda: probe(base_url), attempts=13, delay=30.0, sleep=sleep)
+    print("\n".join(problems) if problems else "the catalogue is serving")
+    return 1 if problems else 0
+
+
 def main() -> int:
     base_url = os.environ["BASE_URL"].rstrip("/")
+    if "--gate" in sys.argv[1:]:
+        return gate(base_url)
     problems = probe_until_healthy(lambda: probe(base_url))
     return run(problems, GitHubIssues(os.environ["NOTIFY"]), datetime.now(UTC))
 

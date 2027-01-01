@@ -94,7 +94,7 @@ is <code>timescale/timescaledb-ha:pg16</code>. The exact columns are in each con
 <tr>
 <td><code>copy_latest_status</code></td>
 <td>Copy</td>
-<td>Latest status, kept by a trigger. <strong>Every request reads this, never the snapshots</strong></td>
+<td>Latest status, kept by a trigger. <strong>Every request reads this, never the snapshots</strong>; the one exception is the due date of a copy on loan, read by its exact key</td>
 </tr>
 </tbody>
 </table>
@@ -226,6 +226,9 @@ is <code>timescale/timescaledb-ha:pg16</code>. The exact columns are in each con
 <li><strong>API sessions have a 30 s <code>statement_timeout</code></strong> and answer 503 when it fires.
   A query that must run longer raises its own limit inside its transaction.
   Crawler sessions have none.</li>
+<li><strong>Postgres drops a query whose client is gone.</strong> Every session checks it each 10 s
+  (<code>client_connection_check_interval</code>, set in <code>shared/infrastructure/db.py</code>), so a job
+  that is killed doesn't leave its query running.</li>
 </ul>
 <h2 id="migrations">Migrations</h2>
 <p>Alembic revisions are in <code>backend/alembic/versions</code>, one per schema change. The

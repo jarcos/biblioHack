@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from datetime import date, datetime
+    from datetime import date, datetime, timedelta
 
     from bibliohack.reading_history.application.use_cases.import_shelf import ImportStats
     from bibliohack.reading_history.domain.import_job import ImportJobStatus
@@ -188,6 +188,17 @@ class ImportJobRepository(Protocol):
 
     async def get_view(self, job_id: str, *, user_id: str) -> ImportJobView | None:
         """The job as seen by its owner — other users' jobs are invisible."""
+        ...
+
+
+class InterruptedImportJobs(Protocol):
+    """The recovery side of the job store, used when the worker boots."""
+
+    async def requeue_interrupted(self, *, max_age: timedelta) -> list[str]:
+        """Put `running` jobs back to `queued` and return the ids of all queued ones.
+
+        Unfinished jobs older than `max_age` are marked as failed instead.
+        """
         ...
 
 

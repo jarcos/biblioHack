@@ -168,7 +168,8 @@ If <code>embed</code> or <code>rewrite</code> do, it is the provider.</p>
 <p><code>sh
   docker exec bibliohack-crawler bibliohack catalog requeue-failed --help</code></p>
 <ul>
-<li>A stopped job can leave its query running in Postgres: look at <code>pg_stat_activity</code>.</li>
+<li>A stopped job's query ends within seconds. If <code>pg_stat_activity</code> shows an old one, the
+  crawler's image predates that check: rebuild it.</li>
 <li>Too many requests are never the answer: <code>CRAWL_RATE</code> stays at 1.</li>
 </ul>
 <p><strong>No one gets email.</strong> Accounts and alerts share the same Mailgun account (EU). After a

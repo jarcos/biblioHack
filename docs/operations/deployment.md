@@ -23,11 +23,12 @@ The `deploy` job:
 3. Runs `docker compose up -d --build` through `infra/deploy/compose.sh`, which
    respects [hibernation](hibernation.md).
 4. Runs `infra/deploy/migrate.sh`: migrations, then loading the hot data in memory.
-5. Waits for `/healthz`.
+5. Asks for the home page, the catalogue (at least a million records) and a search, for
+   up to six minutes. If they don't answer, the deploy fails.
 
 The site may return errors for a few minutes. **A green CI is not a green deploy**:
-look at the `deploy` job. And a green `/healthz` doesn't prove the database works;
-check the catalogue too ([Production runbook](production.md#is-it-working)).
+look at the `deploy` job. A second push waits for the running one to finish; it never
+cancels a deploy halfway.
 
 To stop automatic deploys, set the repository variable `AUTODEPLOY_ENABLED` to
 `false`. The job uses the secrets `NAS_SSH_HOST`, `NAS_SSH_PORT`, `NAS_SSH_USER`,
@@ -58,7 +59,7 @@ docker logs --tail 50 bibliohack-crawler
 2. If it only builds or drops indexes, do it `CONCURRENTLY` in an autocommit block
    and mark the revision `ONLINE = True`. It runs in `bibliohack-migrate-online`
    after the deploy job ends: `docker logs -f bibliohack-migrate-online`.
-3. Anything else is blocking and has to fit in the job's 25 minutes.
+3. Anything else is blocking and has to fit in the job's 35 minutes, together with the build.
 4. Push, wait for the deploy, and **rebuild the crawler**. Until then its jobs refuse
    to run and `BiblioEsquemaDesincronizado` fires.
 

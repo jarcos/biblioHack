@@ -40,11 +40,12 @@ docker ───┘
 <li>Runs <code>docker compose up -d --build</code> through <code>infra/deploy/compose.sh</code>, which
    respects <a href="hibernation.html">hibernation</a>.</li>
 <li>Runs <code>infra/deploy/migrate.sh</code>: migrations, then loading the hot data in memory.</li>
-<li>Waits for <code>/healthz</code>.</li>
+<li>Asks for the home page, the catalogue (at least a million records) and a search, for
+   up to six minutes. If they don't answer, the deploy fails.</li>
 </ol>
 <p>The site may return errors for a few minutes. <strong>A green CI is not a green deploy</strong>:
-look at the <code>deploy</code> job. And a green <code>/healthz</code> doesn't prove the database works;
-check the catalogue too (<a href="production.html#is-it-working">Production runbook</a>).</p>
+look at the <code>deploy</code> job. A second push waits for the running one to finish; it never
+cancels a deploy halfway.</p>
 <p>To stop automatic deploys, set the repository variable <code>AUTODEPLOY_ENABLED</code> to
 <code>false</code>. The job uses the secrets <code>NAS_SSH_HOST</code>, <code>NAS_SSH_PORT</code>, <code>NAS_SSH_USER</code>,
 <code>NAS_SSH_KEY</code>, <code>TS_OAUTH_CLIENT_ID</code> and <code>TS_OAUTH_SECRET</code>.</p>
@@ -69,7 +70,7 @@ docker logs --tail 50 bibliohack-crawler
 <li>If it only builds or drops indexes, do it <code>CONCURRENTLY</code> in an autocommit block
    and mark the revision <code>ONLINE = True</code>. It runs in <code>bibliohack-migrate-online</code>
    after the deploy job ends: <code>docker logs -f bibliohack-migrate-online</code>.</li>
-<li>Anything else is blocking and has to fit in the job's 25 minutes.</li>
+<li>Anything else is blocking and has to fit in the job's 35 minutes, together with the build.</li>
 <li>Push, wait for the deploy, and <strong>rebuild the crawler</strong>. Until then its jobs refuse
    to run and <code>BiblioEsquemaDesincronizado</code> fires.</li>
 </ol>

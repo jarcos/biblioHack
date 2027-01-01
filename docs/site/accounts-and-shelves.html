@@ -34,7 +34,9 @@ recommendations.</p>
 <li>Login needs a verified email (<code>REQUIRE_VERIFIED_EMAIL_LOGIN</code>).</li>
 <li>Passwords are hashed with Argon2id. Email and reset tokens are stored hashed.</li>
 <li>A session is a random id in an <code>httpOnly</code> cookie; its data is in Redis for 30
-  days. Redis keeps nothing on disk, so restarting it logs everyone out.</li>
+  days. Redis has no volume of its own, so losing its container logs everyone out. When
+  it runs out of memory it drops rate limits first, then sessions, and never a queued
+  import (<code>volatile-ttl</code>).</li>
 <li><code>REGISTRATION_ENABLED=false</code> closes registration.</li>
 </ul>
 <p>The static site cannot check a session on the server: pages guard themselves in the
@@ -88,6 +90,8 @@ change it when this changes.</p>
    catalogue: ISBN-13, then title and author.</li>
 <li>The web polls <code>GET /api/shelf/import/{job_id}</code>.</li>
 </ol>
+<p>An import that is cut short, by a deploy for example, starts again when the worker boots.
+One that takes over an hour, or is still unfinished after a day, is marked as failed.</p>
 <p>Importing again updates the same entries and never duplicates them. Books without a
 match stay on the shelf and count as taste. A daily job links those that have since
 entered the catalogue and <a href="catalogue-ingest.html#discovery">asks the OPAC</a> for the

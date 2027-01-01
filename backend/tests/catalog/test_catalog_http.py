@@ -48,9 +48,11 @@ from bibliohack.interfaces.http.dependencies import (
     get_catalogue_facets,
     get_embedder,
     get_query_rewriter,
+    get_rate_limiter,
     get_scoped_facets,
     get_session,
 )
+from tests.shared.fakes import AllowAllRateLimiter
 
 pytestmark = pytest.mark.integration
 
@@ -363,6 +365,7 @@ async def rewrite_client(
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
+    app.dependency_overrides[get_rate_limiter] = AllowAllRateLimiter
     app.dependency_overrides[get_query_rewriter] = lambda: _StubRewriter(
         {
             "lo último de García Márquez": RewrittenQuery(
@@ -508,6 +511,7 @@ async def semantic_client(applied_db: str, embedded: None) -> AsyncIterator[Asyn
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_catalogue_facets] = lambda: PostgresFacetCubeSource(factory)
     app.dependency_overrides[get_scoped_facets] = lambda: PostgresScopedFacetCubes(factory)
+    app.dependency_overrides[get_rate_limiter] = AllowAllRateLimiter
     app.dependency_overrides[get_embedder] = lambda: _FakeEmbedder(_vec(1.0, 0.0, 0.0))
 
     transport = ASGITransport(app=app)
@@ -843,8 +847,9 @@ async def test_read_side_reflects_latest_availability(
     t1 = t0 + timedelta(hours=1)
     await seeded_session.execute(
         text(
-            "INSERT INTO availability_snapshots (copy_id, observed_at, status) VALUES "
-            "(:hu, :t0, 'available'), (:hu, :t1, 'loaned'), (:se, :t1, 'available')"
+            "INSERT INTO availability_snapshots (copy_id, observed_at, status, due_back_at) VALUES "
+            "(:hu, :t0, 'available', NULL), (:hu, :t1, 'loaned', '2026-06-20'), "
+            "(:se, :t1, 'available', NULL)"
         ),
         {"hu": by_branch["HU01"], "se": by_branch["SE01"], "t0": t0, "t1": t1},
     )
@@ -856,6 +861,8 @@ async def test_read_side_reflects_latest_availability(
     copies = {c["branch_code"]: c for c in detail.json()["copies"]}
     assert copies["HU01"]["status"] == "loaned"
     assert copies["SE01"]["status"] == "available"
+    assert copies["HU01"]["due_back_at"] == "2026-06-20"
+    assert copies["SE01"]["due_back_at"] is None
 
     # Search: exactly one of record 1's copies is on the shelf right now.
     found = await client.get("/catalog/search", params={"q": "soledad"})
@@ -916,3 +923,31 @@ async def test_semantic_search_page_does_not_read_the_stored_vectors(
     assert r.status_code == 200, r.text
     assert selects, "expected the page query to be captured"
     assert not [s for s in selects if "bibliographic_records.embedding" in s], selects
+
+
+async def test_record_page_reads_no_snapshot_when_nothing_is_on_loan(
+    client: AsyncClient, seeded_session: AsyncSession
+) -> None:
+    """The latest status lives in `copy_latest_status`. The record page sorted
+    every snapshot of every copy instead: the 11.8M-row series that no request
+    may read. Only the due date of a copy out on loan is still there."""
+    await seeded_session.execute(
+        text(
+            "INSERT INTO availability_snapshots (copy_id, observed_at, status) "
+            "SELECT id, now(), 'available' FROM copies"
+        )
+    )
+    await seeded_session.commit()
+    statements: list[str] = []
+
+    def _grab(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        r = await client.get("/catalog/records/1")
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    assert {c["status"] for c in r.json()["copies"]} == {"available"}
+    assert any("copy_latest_status" in s for s in statements)
+    assert not [s for s in statements if "availability_snapshots" in s]

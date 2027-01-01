@@ -18,6 +18,9 @@ Transaction layout matters here. Three separate sessions:
 truth) rather than retried blindly — a CSV that crashed the matcher once
 will crash it again. Like the crawler plane, this process is not
 OTel-instrumented; job health lives in `import_jobs`.
+
+An import that is cut short (a deploy recreates the container) is picked up
+again when the worker boots: see `recovery.py`.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ import structlog
 
 from bibliohack.reading_history.application.use_cases.import_shelf import ImportShelf
 from bibliohack.reading_history.infrastructure.dramatiq.broker import configure_broker
+from bibliohack.reading_history.infrastructure.dramatiq.recovery import RecoverImportsOnBoot
 from bibliohack.reading_history.infrastructure.goodreads.csv_parser import parse_goodreads_csv
 from bibliohack.reading_history.infrastructure.postgres.import_job_repository import (
     PostgresImportJobRepository,
@@ -40,6 +44,13 @@ from bibliohack.reading_history.infrastructure.postgres.shelf_repository import 
 from bibliohack.shared.infrastructure import transactional_session
 
 configure_broker()
+dramatiq.get_broker().add_middleware(RecoverImportsOnBoot())
+
+# The import's own limit, so that running out of time is an ordinary error and
+# the job is marked as failed. Dramatiq's interrupt (10 minutes by default) is
+# not an `Exception`: it would leave the job «running». It stays as a backstop.
+IMPORT_BUDGET_SECONDS: float = 3600
+_DRAMATIQ_TIME_LIMIT_MS = 3900 * 1000
 
 
 async def process_import_job(job_id: str) -> None:
@@ -54,7 +65,7 @@ async def process_import_job(job_id: str) -> None:
 
     try:
         rows = parse_goodreads_csv(io.StringIO(claimed.csv_content))
-        async with transactional_session() as session:
+        async with asyncio.timeout(IMPORT_BUDGET_SECONDS), transactional_session() as session:
             stats = await ImportShelf(repository=PostgresShelfRepository(session)).execute(
                 rows, user_id=claimed.user_id
             )
@@ -65,13 +76,19 @@ async def process_import_job(job_id: str) -> None:
             matched=stats.matched,
             unmatched=stats.unmatched,
         )
+    except TimeoutError:
+        log.warning("shelf_import.over_budget", budget_seconds=IMPORT_BUDGET_SECONDS)
+        async with transactional_session() as session:
+            await PostgresImportJobRepository(session).mark_failed(
+                job_id, "la importación ha tardado demasiado"
+            )
     except Exception as exc:
         log.exception("shelf_import.failed")
         async with transactional_session() as session:
             await PostgresImportJobRepository(session).mark_failed(job_id, str(exc))
 
 
-@dramatiq.actor(max_retries=0)
+@dramatiq.actor(max_retries=0, time_limit=_DRAMATIQ_TIME_LIMIT_MS)
 def process_shelf_import(job_id: str) -> None:
     """Dramatiq entrypoint — sync shim over the async pipeline."""
     asyncio.run(process_import_job(job_id))

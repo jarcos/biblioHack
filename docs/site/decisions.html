@@ -135,6 +135,10 @@ limit of one request per second.</p>
 <td>The full one didn't fit in memory (2026-12-13)</td>
 </tr>
 <tr>
+<td>A daily ceiling on paid searches, and keyword search past it</td>
+<td>Search is open to anyone; its cost must not be (2027-01-01)</td>
+</tr>
+<tr>
 <td>Embed 500 records a day</td>
 <td>More would push the index out of memory (2026-12-31)</td>
 </tr>
@@ -216,6 +220,10 @@ limit of one request per second.</p>
 <tr>
 <td>Push to <code>main</code>; CI deploys if everything is green</td>
 <td>One person. Never deploy on red</td>
+</tr>
+<tr>
+<td>A deploy is green only if the catalogue serves</td>
+<td><code>/healthz</code> was fine for eleven days without a database (2027-01-01)</td>
 </tr>
 <tr>
 <td>Maintenance pace for the crawler</td>

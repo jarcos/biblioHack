@@ -12,12 +12,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from sqlalchemy import Double, Select, column, func, select, text, values
+from sqlalchemy import Double, Select, column, func, select, text, tuple_, values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import selectinload
 
 from bibliohack.availability.domain.status import AvailabilityStatus
-from bibliohack.availability.infrastructure.postgres.models import AvailabilitySnapshotModel
+from bibliohack.availability.infrastructure.postgres.models import (
+    AvailabilitySnapshotModel,
+    CopyLatestStatusModel,
+)
 from bibliohack.catalog.application.dto import (
     AuthorCount,
     BrowsePage,
@@ -43,15 +46,19 @@ from bibliohack.catalog.infrastructure.postgres.models import (
     RecordRelevanceModel,
 )
 from bibliohack.catalog.infrastructure.postgres.scope_sql import (
+    BLOCKING_STATUSES,
     conditions_for,
     copy_is_optimistically_available,
     held_in,
 )
+from bibliohack.catalog.infrastructure.postgres.semantic_page import rows_deciding_page
 from bibliohack.covers.infrastructure.postgres.models import CoverModel
 from bibliohack.holdings.infrastructure.postgres.models import BranchModel, CopyModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
+    from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
@@ -170,31 +177,49 @@ class PostgresCatalogReadRepository:
     async def _latest_status_by_copy(
         self, copy_ids: list[object]
     ) -> dict[object, tuple[str, str | None]]:
-        """Latest (status, due_back_at) per copy via DISTINCT ON (copy_id).
+        """Latest (status, due_back_at) per copy, from `copy_latest_status`.
 
-        Reads the availability context's snapshot table directly — a read-model
-        join, the same pragmatic shape as the holdings join above. Returns ISO
-        date strings so the application/HTTP layers stay free of `date`.
+        The due date is only in the snapshot series, so it is fetched for the
+        copies out of circulation alone, by their exact (copy, moment) key.
+        Returns ISO date strings so the application/HTTP layers stay free of
+        `date`.
         """
         if not copy_ids:
             return {}
-        stmt = (
-            select(
-                AvailabilitySnapshotModel.copy_id,
-                AvailabilitySnapshotModel.status,
-                AvailabilitySnapshotModel.due_back_at,
+        latest = (
+            await self._session.execute(
+                select(
+                    CopyLatestStatusModel.copy_id,
+                    CopyLatestStatusModel.status,
+                    CopyLatestStatusModel.observed_at,
+                ).where(CopyLatestStatusModel.copy_id.in_(copy_ids))
             )
-            .where(AvailabilitySnapshotModel.copy_id.in_(copy_ids))
-            .distinct(AvailabilitySnapshotModel.copy_id)
-            .order_by(
-                AvailabilitySnapshotModel.copy_id,
-                AvailabilitySnapshotModel.observed_at.desc(),
-            )
+        ).all()
+        due = await self._due_dates(
+            [(row.copy_id, row.observed_at) for row in latest if row.status in BLOCKING_STATUSES]
         )
-        out: dict[object, tuple[str, str | None]] = {}
-        for copy_id, status, due in (await self._session.execute(stmt)).all():
-            out[copy_id] = (status, due.isoformat() if due is not None else None)
-        return out
+        return {row.copy_id: (row.status, due.get(row.copy_id)) for row in latest}
+
+    async def _due_dates(self, observations: list[tuple[UUID, datetime]]) -> dict[object, str]:
+        """Due date of each (copy, moment) observation that recorded one."""
+        if not observations:
+            return {}
+        moments = [observed_at for _, observed_at in observations]
+        stmt = select(
+            AvailabilitySnapshotModel.copy_id, AvailabilitySnapshotModel.due_back_at
+        ).where(
+            tuple_(AvailabilitySnapshotModel.copy_id, AvailabilitySnapshotModel.observed_at).in_(
+                observations
+            ),
+            # Redundant, but it is what lets TimescaleDB skip the other chunks.
+            AvailabilitySnapshotModel.observed_at.between(min(moments), max(moments)),
+            AvailabilitySnapshotModel.due_back_at.is_not(None),
+        )
+        return {
+            copy_id: due_back_at.isoformat()
+            for copy_id, due_back_at in (await self._session.execute(stmt)).all()
+            if due_back_at is not None
+        }
 
     async def _relevance_by_record(self, record_ids: Sequence[object]) -> dict[object, float]:
         """Precomputed relevance per record (migration 0024 moved it off the row)."""
@@ -496,14 +521,16 @@ class PostgresCatalogReadRepository:
         await self._session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
 
         # One walk of the index: the pool (at most `knn_pool` id/distance pairs)
-        # comes back to the process, which counts it and hands it to the page
-        # query as a VALUES list. Counting and paging as two statements over
-        # the same subquery repeated the walk (0.9-1.3 s cold, twice).
+        # comes back to the process, which counts it and hands the rows that
+        # can appear in this page to the page query as a VALUES list. Counting
+        # and paging as two statements over the same subquery repeated the walk
+        # (0.9-1.3 s cold, twice).
         pool = [(row.id, float(row.distance)) for row in await self._session.execute(pool_q)]
         total = len(pool)
-        if not pool:
+        deciding, page_offset = rows_deciding_page(pool, offset=capped_offset, limit=capped_limit)
+        if not deciding:
             return SearchPage(
-                query=query, items=(), total=0, limit=capped_limit, offset=capped_offset
+                query=query, items=(), total=total, limit=capped_limit, offset=capped_offset
             )
         nearest = (
             values(
@@ -511,7 +538,7 @@ class PostgresCatalogReadRepository:
                 column("distance", Double),
                 name="nearest",
             )
-            .data(pool)
+            .data(deciding)
             .alias("nearest")
         )
 
@@ -529,7 +556,7 @@ class PostgresCatalogReadRepository:
                 BibliographicRecordModel.titn.asc(),
             )
             .limit(capped_limit)
-            .offset(capped_offset)
+            .offset(page_offset)
         )
         rows = (await self._session.execute(page_stmt)).scalars().all()
 

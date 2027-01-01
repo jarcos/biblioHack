@@ -31,6 +31,11 @@ from bibliohack.catalog.domain.titn import Titn
 from bibliohack.catalog.infrastructure.postgres.catalog_read_repository import (
     PostgresCatalogReadRepository,
 )
+from bibliohack.catalog.interfaces.http.ai_allowance import (
+    AiAllowance,
+    get_ai_allowance,
+    needs_ai,
+)
 from bibliohack.catalog.interfaces.http.schemas import (
     AuthorCountSchema,
     AuthorsResponseSchema,
@@ -159,13 +164,14 @@ async def get_record(
     response_model=SearchResponseSchema,
 )
 async def search_catalog(
-    q: Annotated[str, Query(min_length=1, description="Free-text search query.")],
+    q: Annotated[str, Query(min_length=1, max_length=300, description="Free-text search query.")],
     response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
     embedder: Annotated[Embedder | None, Depends(get_embedder)],
     user: Annotated[User | None, Depends(get_optional_user)],
     rewriter: Annotated[QueryRewriter, Depends(get_query_rewriter)],
     catalogue_facets: Annotated[FacetCubeSource, Depends(get_catalogue_facets)],
+    ai_allowance: Annotated[AiAllowance, Depends(get_ai_allowance)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     scope: Annotated[
@@ -208,13 +214,17 @@ async def search_catalog(
     Reciprocal Rank Fusion: exact-title precision *and* by-meaning recall;
     note its pagination is bounded by the fused candidate pool. If `semantic`
     or `hybrid` is requested but the embedder isn't configured, the response
-    falls back to `keyword` and the `mode` field reports what actually ran.
+    falls back to `keyword` and the `mode` field reports what actually ran. The
+    same happens once the caller, or the whole site, has used up its allowance
+    of searches that call a paid model.
     `scope` defaults to `literary` (hides confidently children's/youth or
     non-fiction); pass `scope=all` for the whole mirror.
     """
     # Every step is timed into a `Server-Timing` header (prep, rewrite, embed,
     # db, total) so a slow search can be broken down from outside the server.
     timing = ServerTiming()
+    if needs_ai(q, mode=mode.value, rewrite=rewrite) and not await ai_allowance.take():
+        embedder, rewrite = None, False
     try:
         with timing.measure("prep"):
             primary_branch = await _resolve_primary_branch(session, user)

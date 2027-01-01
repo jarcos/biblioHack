@@ -144,6 +144,7 @@ function SearchBoxInner({ apiBaseUrl }: Props): ReactElement {
             </span>
             <input
               type="search"
+              maxLength={300}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               placeholder="Cien años de soledad, García Márquez, Planeta…"

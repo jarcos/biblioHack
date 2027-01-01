@@ -36,7 +36,8 @@ visit after a deploy doesn't wait.
 | `hybrid` | Joins the top 50 of each with Reciprocal Rank Fusion (k = 60) |
 
 If the embedding provider fails, `semantic` and `hybrid` answer with keyword
-results. Relevance only breaks ties: the query decides the order.
+results. Relevance only breaks ties: the query decides the order. So a semantic page
+reads only its own records, plus any tied with its first or last one, not the whole pool.
 
 **Query rewriting.** «Lo último de Irene Vallejo» is turned into a filter by author
 sorted by date. Simple rules decide whether a query deserves the call to the LLM.
@@ -44,6 +45,11 @@ It has one second (`QUERY_REWRITE_BUDGET_SECONDS`) and its own fast paid model
 (`QUERY_REWRITE_MODEL`); past that time, or if the result is empty, the literal
 query is used. The literal query is embedded meanwhile, so waiting costs little.
 The response says what was applied, and the web lets the reader undo it.
+
+**Spending limit.** Search is public and some searches call a paid model. Each caller
+has 60 of those every 5 minutes (`SEARCH_AI_PER_CALLER`) and the whole site 3,000 a day
+(`SEARCH_AI_PER_DAY`), about $0.30. Past either, search answers by keyword; it never
+fails. Queries are limited to 300 characters.
 
 The `Server-Timing` header breaks each search down into `prep`, `rewrite`, `embed`,
 `db` and `total`.

@@ -22,18 +22,34 @@ planned milestones up to the full crawl are done.
 
 1. **Semantic search is slow after waking**: 7.5–9.5 s for new queries on 2026-12-31,
    against a median of 1.2 s on 12-18. Most of it is in the database. Cause not confirmed.
+   Each page now reads about 20 records instead of 200. Still to do: measure it, and see
+   with `EXPLAIN (ANALYZE, BUFFERS)` whether `record_relevance` and the indexes of
+   `copies` also need loading after a restart.
 2. **Publish chat and recommendations P2–P4.** Developed apart, not on `main`. Before
    that: review the new `/privacy` text, choose a paid model for the chat, and try it with
    a real model. It brings migrations `0030` and `0031`, so the crawler must be rebuilt.
    [Design](../architecture/search-and-recommendations.md#next-closing-the-loop).
 3. **Retry temporary crawl failures.** `ScrapeOneTask` sets `next_retry_at`, but the
    worker only claims `discovered` tasks, so an OPAC hiccup becomes a permanent failure.
-4. **Limit crawler queries in time.** A job that is cut short leaves its query running.
-   Crawler sessions have no `statement_timeout`.
+4. **Rebuild the crawler**, so that its killed jobs stop leaving their query running. The
+   fix is in the code it shares with the API.
 5. **Open Library ratings.** Only 3 collected, so that part of the canon boost does
    nothing. `enrich-ratings` isn't in the crontab either.
 
 ## To decide
+
+From the architecture review of 2027-01-01:
+
+- **A copy of the database outside the NAS.** The documented `pg_dump` copies are on the
+  same machine as the database. The availability history can't be crawled again.
+- **Remove MinIO.** Nothing uses it, and it takes up to 1 GB of memory and two open ports
+  on the LAN.
+- **A database user for the API without ownership.** The API, the crawler and the
+  migrations share the owner, so a flaw in the API could drop tables.
+- **Password hashing off the event loop.** The API is one process, and each login stops it
+  while the hash is computed. Worth doing once there are readers.
+
+Also open:
 
 - **Google Books covers.** The code stores them; the original decision was to link to them
   only, because of Google's terms. Either stop storing them or change the decision.

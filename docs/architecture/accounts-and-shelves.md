@@ -14,7 +14,9 @@ recommendations.
 - Login needs a verified email (`REQUIRE_VERIFIED_EMAIL_LOGIN`).
 - Passwords are hashed with Argon2id. Email and reset tokens are stored hashed.
 - A session is a random id in an `httpOnly` cookie; its data is in Redis for 30
-  days. Redis keeps nothing on disk, so restarting it logs everyone out.
+  days. Redis has no volume of its own, so losing its container logs everyone out. When
+  it runs out of memory it drops rate limits first, then sessions, and never a queued
+  import (`volatile-ttl`).
 - `REGISTRATION_ENABLED=false` closes registration.
 
 The static site cannot check a session on the server: pages guard themselves in the
@@ -50,6 +52,9 @@ change it when this changes.
 2. `import-worker` (Dramatiq, one process, one thread) matches each book with the
    catalogue: ISBN-13, then title and author.
 3. The web polls `GET /api/shelf/import/{job_id}`.
+
+An import that is cut short, by a deploy for example, starts again when the worker boots.
+One that takes over an hour, or is still unfinished after a day, is marked as failed.
 
 Importing again updates the same entries and never duplicates them. Books without a
 match stay on the shelf and count as taste. A daily job links those that have since

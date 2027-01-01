@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # backfills run long on purpose). A request the proxy has given up on must
     # not leave a full scan running in Postgres.
     api_statement_timeout_seconds: float = Field(default=30.0, gt=0)
+    # How often Postgres checks, during a query, that its client is still there.
+    # On every session, the crawler's too: a job that is killed for overrunning
+    # must not leave its query running (100 of them blocked a migration once).
+    database_client_check_seconds: float = Field(default=10.0, gt=0)
     # Build the browse facet cubes when the API starts, so the first reader
     # after a deploy doesn't wait 20-38 s for «solo disponibles». On in prod
     # (docker-compose.prod.yml); off elsewhere so tests and dev don't scan.
@@ -88,6 +92,12 @@ class Settings(BaseSettings):
     # Haiku 5.5 answered in a median 0.9 s and the free tier in 3-32 s. Its
     # cost is about $0.0001 a query. Background jobs keep `openrouter_model`.
     query_rewrite_model: str = "anthropic/claude-haiku-5.5"
+
+    # Searches that may call a paid model: per caller every 5 minutes, and in
+    # total per day. Past either, search answers by keyword. At about $0.0001
+    # each, the daily ceiling is around $0.30.
+    search_ai_per_caller: int = Field(default=60, ge=0)
+    search_ai_per_day: int = Field(default=3000, ge=0)
 
     # ───── Recommendations (§4 / M5) ─────
     recommendations_limit: int = 12

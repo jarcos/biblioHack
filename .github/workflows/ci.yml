@@ -6,10 +6,12 @@ on:
   pull_request:
     branches: [main]
 
-# Cancel previous runs of the same workflow on the same ref.
+# A newer push replaces the checks of a pull request. On main nothing is
+# cancelled: the run includes the deploy, and stopping it halfway can leave the
+# NAS between two versions or a migration half done.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ───── Backend ─────
@@ -198,7 +200,7 @@ jobs:
       && github.ref == 'refs/heads/main'
       && vars.AUTODEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     environment:
       name: production
       url: https://biblio.josearcos.me
@@ -244,12 +246,9 @@ jobs:
           ssh -i "$HOME/.ssh/ci" -p "$PORT" -o StrictHostKeyChecking=accept-new "$NAS" \
             "cd $DIR && . infra/deploy/compose.sh && \$DC up -d --build && sleep 6 && sh infra/deploy/migrate.sh"
 
-      - name: Post-deploy health gate (fails the deploy if unhealthy)
-        run: |
-          for i in $(seq 1 12); do
-            if curl -fsS --max-time 8 https://biblio.josearcos.me/healthz | grep -q '"status":"ok"'; then
-              echo "✅ healthy after deploy"; exit 0
-            fi
-            echo "waiting for /healthz … ($i/12)"; sleep 6
-          done
-          echo "❌ /healthz not OK after deploy"; exit 1
+      # Not /healthz: it never touches the database, and it said «ok» through
+      # eleven days without one (docs/operations/incidents.md).
+      - name: Post-deploy gate (fails unless the catalogue serves its records)
+        env:
+          BASE_URL: https://biblio.josearcos.me
+        run: python3 infra/monitoring/uptime/catalogue_watch.py --gate

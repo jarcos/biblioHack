@@ -9,6 +9,7 @@ Redis transport.
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -152,3 +153,30 @@ async def test_worker_pipeline_end_to_end(applied_db: str) -> None:
         shelf_count = (await check.execute(text("SELECT count(*) FROM shelf_entries"))).scalar_one()
         assert shelf_count == 2
     await engine.dispose()
+
+
+async def test_interrupted_jobs_wait_again_and_old_ones_fail(session: AsyncSession) -> None:
+    repo = PostgresImportJobRepository(session)
+    uid = await _reader(session)
+    running, queued, stale, done = [
+        await repo.create(user_id=uid, filename=None, csv_content=GOODREADS_CSV) for _ in range(4)
+    ]
+    for job_id in (running, stale, done):
+        await repo.claim(job_id)
+    await repo.mark_done(done, ImportStats(total=1))
+    await session.execute(
+        text("UPDATE import_jobs SET created_at = now() - interval '2 days' WHERE id = :id"),
+        {"id": stale},
+    )
+
+    assert set(await repo.requeue_interrupted(max_age=timedelta(hours=24))) == {running, queued}
+
+    async def status(job_id: str) -> ImportJobStatus:
+        view = await repo.get_view(job_id, user_id=uid)
+        assert view is not None
+        return view.status
+
+    assert await status(running) is ImportJobStatus.QUEUED
+    assert await status(stale) is ImportJobStatus.FAILED
+    assert await status(done) is ImportJobStatus.DONE
+    assert await repo.claim(running) is not None  # claimable once more

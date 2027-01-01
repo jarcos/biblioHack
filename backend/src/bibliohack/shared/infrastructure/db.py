@@ -39,6 +39,10 @@ class Base(DeclarativeBase):
     """
 
 
+def _millis(seconds: float) -> str:
+    return str(max(1, round(seconds * 1000)))
+
+
 def make_engine(
     settings: Settings, *, statement_timeout_seconds: float | None = None
 ) -> AsyncEngine:
@@ -46,17 +50,20 @@ def make_engine(
 
     `statement_timeout_seconds` caps every statement on the engine's
     connections: Postgres cancels it and the driver raises. `None` = no cap.
+    Either way Postgres drops a query whose client has gone: without the check
+    it only finds out when it has rows to send.
     """
-    connect_args: dict[str, object] = {}
+    server_settings = {
+        "client_connection_check_interval": _millis(settings.database_client_check_seconds)
+    }
     if statement_timeout_seconds is not None:
-        millis = max(1, round(statement_timeout_seconds * 1000))
-        connect_args["server_settings"] = {"statement_timeout": str(millis)}
+        server_settings["statement_timeout"] = _millis(statement_timeout_seconds)
     return create_async_engine(
         settings.database_url,
         echo=settings.app_env == "development" and False,  # set True to see SQL
         pool_pre_ping=True,
         future=True,
-        connect_args=connect_args,
+        connect_args={"server_settings": server_settings},
     )
 
 

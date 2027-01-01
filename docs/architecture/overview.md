@@ -87,7 +87,8 @@ interfaces      FastAPI routers and CLI commands
 Dependencies point inward: `domain` ← `application` ← `infrastructure` and
 `interfaces`. Every external service sits behind a port, and most have a null or
 fallback adapter, so a missing key or a provider outage degrades a feature
-instead of breaking it.
+instead of breaking it. A test (`backend/tests/shared/test_architecture.py`) checks the
+direction of every import and lists the few old exceptions by name.
 
 Contexts refer to each other's records by id. `catalog` is the one most others
 depend on (matching, search, embeddings). There is no event bus: jobs are

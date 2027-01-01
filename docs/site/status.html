@@ -58,19 +58,34 @@ planned milestones up to the full crawl are done.</p>
 <h2 id="next">Next</h2>
 <ol>
 <li><strong>Semantic search is slow after waking</strong>: 7.5–9.5 s for new queries on 2026-12-31,
-   against a median of 1.2 s on 12-18. Most of it is in the database. Cause not confirmed.</li>
+   against a median of 1.2 s on 12-18. Most of it is in the database. Cause not confirmed.
+   Each page now reads about 20 records instead of 200. Still to do: measure it, and see
+   with <code>EXPLAIN (ANALYZE, BUFFERS)</code> whether <code>record_relevance</code> and the indexes of
+   <code>copies</code> also need loading after a restart.</li>
 <li><strong>Publish chat and recommendations P2–P4.</strong> Developed apart, not on <code>main</code>. Before
    that: review the new <code>/privacy</code> text, choose a paid model for the chat, and try it with
    a real model. It brings migrations <code>0030</code> and <code>0031</code>, so the crawler must be rebuilt.
    <a href="search-and-recommendations.html#next-closing-the-loop">Design</a>.</li>
 <li><strong>Retry temporary crawl failures.</strong> <code>ScrapeOneTask</code> sets <code>next_retry_at</code>, but the
    worker only claims <code>discovered</code> tasks, so an OPAC hiccup becomes a permanent failure.</li>
-<li><strong>Limit crawler queries in time.</strong> A job that is cut short leaves its query running.
-   Crawler sessions have no <code>statement_timeout</code>.</li>
+<li><strong>Rebuild the crawler</strong>, so that its killed jobs stop leaving their query running. The
+   fix is in the code it shares with the API.</li>
 <li><strong>Open Library ratings.</strong> Only 3 collected, so that part of the canon boost does
    nothing. <code>enrich-ratings</code> isn't in the crontab either.</li>
 </ol>
 <h2 id="to-decide">To decide</h2>
+<p>From the architecture review of 2027-01-01:</p>
+<ul>
+<li><strong>A copy of the database outside the NAS.</strong> The documented <code>pg_dump</code> copies are on the
+  same machine as the database. The availability history can't be crawled again.</li>
+<li><strong>Remove MinIO.</strong> Nothing uses it, and it takes up to 1 GB of memory and two open ports
+  on the LAN.</li>
+<li><strong>A database user for the API without ownership.</strong> The API, the crawler and the
+  migrations share the owner, so a flaw in the API could drop tables.</li>
+<li><strong>Password hashing off the event loop.</strong> The API is one process, and each login stops it
+  while the hash is computed. Worth doing once there are readers.</li>
+</ul>
+<p>Also open:</p>
 <ul>
 <li><strong>Google Books covers.</strong> The code stores them; the original decision was to link to them
   only, because of Google's terms. Either stop storing them or change the decision.</li>

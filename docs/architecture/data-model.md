@@ -27,7 +27,7 @@ is `timescale/timescaledb-ha:pg16`. The exact columns are in each context's
 | `branches` | Library | Key is the OPAC branch code. Address and coordinates are filled by geocoding |
 | `copies` | Physical copy | Upserted, never deleted and reinserted, so its history survives |
 | `availability_snapshots` | Observation of a copy | Hypertable, append-only: `available`, `loaned`, `reserved`, `unavailable`, `unknown`, plus the due date |
-| `copy_latest_status` | Copy | Latest status, kept by a trigger. **Every request reads this, never the snapshots** |
+| `copy_latest_status` | Copy | Latest status, kept by a trigger. **Every request reads this, never the snapshots**; the one exception is the due date of a copy on loan, read by its exact key |
 
 ### Crawl
 
@@ -81,6 +81,9 @@ Each one comes from an [incident](../operations/incidents.md) or a measurement.
 - **API sessions have a 30 s `statement_timeout`** and answer 503 when it fires.
   A query that must run longer raises its own limit inside its transaction.
   Crawler sessions have none.
+- **Postgres drops a query whose client is gone.** Every session checks it each 10 s
+  (`client_connection_check_interval`, set in `shared/infrastructure/db.py`), so a job
+  that is killed doesn't leave its query running.
 
 ## Migrations
 

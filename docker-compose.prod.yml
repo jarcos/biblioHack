@@ -133,7 +133,10 @@ services:
     container_name: bibliohack-redis
     restart: unless-stopped
     mem_limit: 128m
-    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    # It is also the queue of shelf imports. `volatile-ttl` evicts only keys
+    # with an expiry, shortest first (rate limits, then sessions); `allkeys-*`
+    # could drop a queued import.
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-ttl"]
     networks:
       - bibliohack
     healthcheck:

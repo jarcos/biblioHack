@@ -8,7 +8,7 @@
 #   2. online, in a detached container that outlives the job: from there to
 #      the head. Only index builds CONCURRENTLY are marked online. They never
 #      block the API, but on the 1.7M-row catalogue they take longer than the
-#      job's 25 minutes (2026-12-12: the job was cancelled mid-build). When
+#      job's 35 minutes (2026-12-12: the job was cancelled mid-build). When
 #      nothing online is pending, the container exits at once.
 #
 # Watch it with `docker logs -f bibliohack-migrate-online`. When the schema

@@ -44,6 +44,7 @@ limit of one request per second.
 | The LLM never retrieves | It rewrites queries, explains suggestions and describes the taste of new readers. All of it can fail without breaking a page |
 | Free model for what can wait, paid one for query rewriting | A person is waiting (2026-12-13): a median of 0.9 s against 3–32 s |
 | Half-precision vector index | The full one didn't fit in memory (2026-12-13) |
+| A daily ceiling on paid searches, and keyword search past it | Search is open to anyone; its cost must not be (2027-01-01) |
 | Embed 500 records a day | More would push the index out of memory (2026-12-31) |
 
 ## Relevance and libraries
@@ -71,6 +72,7 @@ Decided 2026-06-15 and 2026-06-29. The code cites some by number.
 | Decision | Why |
 | --- | --- |
 | Push to `main`; CI deploys if everything is green | One person. Never deploy on red |
+| A deploy is green only if the catalogue serves | `/healthz` was fine for eleven days without a database (2027-01-01) |
 | Maintenance pace for the crawler | The catalogue is complete and there are no visitors yet (2026-12-31) |
 | 1 GB of `shared_buffers` while hibernated | José accepted slower reads (2026-12-18) |
 | UptimeRobot first, GitHub second, to detect an outage | GitHub skipped most of its scheduled checks (2026-12-31) |
