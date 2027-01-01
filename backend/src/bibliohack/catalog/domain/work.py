@@ -67,6 +67,9 @@ class Work:
             return False
         if not self.names or not other.names:
             return True
+        return self.shares_author_with(other)
+
+    def shares_author_with(self, other: Work) -> bool:
         return bool(self.surname & other.names) and bool(other.surname & self.names)
 
 

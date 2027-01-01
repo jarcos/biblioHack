@@ -102,7 +102,8 @@ class Settings(BaseSettings):
     # ───── Recommendations (§4 / M5) ─────
     recommendations_limit: int = 12
     # Who writes the reason under each book. The free tier picks any model, and some
-    # write poor Spanish («le enthralla»). One call per new list, about $0.0005.
+    # write poor Spanish («le enthralla»). It also spots books read in
+    # another language. Two calls per new list, about $0.001.
     recommendation_rationale_model: str = "anthropic/claude-haiku-5.5"
 
     # ───── Embeddings ─────

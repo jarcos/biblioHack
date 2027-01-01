@@ -26,6 +26,7 @@ class Candidate:
     title: str
     author: str | None
     score: float
+    shelf_by_author: tuple[str, ...] = ()  # what the reader has by this author
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +158,14 @@ class CandidateRetriever(Protocol):
         when no embedder is available or embedding fails (the caller then
         degrades to the empty-profile response).
         """
+        ...
+
+
+class ReadWorkSpotter(Protocol):
+    """Finds the candidates already read under another title. Best-effort."""
+
+    async def already_read(self, candidates: Sequence[Candidate]) -> frozenset[str]:
+        """The record_ids to take off the list. Empty set on any failure."""
         ...
 
 

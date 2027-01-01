@@ -30,6 +30,7 @@ One line each. The detail is in the commits; outages are in
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Recommendations: the list is filled again, and leaves out books read in another language; cards show the title alone |
 | 2027-01-01 | Recommendations: two books per author at most, better written reasons; the cover of a collection no longer stands for its volumes |
 | 2027-01-01 | Recommendations go by work: one edition of each, none of a book on the shelf; «Ya lo he leído» button |
 | 2027-01-01 | Semantic search asks for the neighbours of its page, not 200: each one cost two disk reads, 5 s in all for a new query |

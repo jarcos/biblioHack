@@ -1,5 +1,7 @@
 import type { CSSProperties, ReactElement } from "react";
 
+import { printedTitle } from "@/lib/title";
+
 /**
  * Cover — procedural typographic book cover, used whenever a record has no
  * scanned cover image (most of the mirror).
@@ -59,9 +61,9 @@ const clamp = (lines: number): CSSProperties => ({
 });
 
 export function Cover({ title, author, ratio = 0.66, className }: Props): ReactElement {
-  const safeTitle = title || "Sin título";
+  const safeTitle = printedTitle(title) || "Sin título";
   const safeAuthor = author ?? "Autor desconocido";
-  const h = hash(`${safeTitle}|${safeAuthor}`);
+  const h = hash(`${title || safeTitle}|${safeAuthor}`);
   const p = PALETTES[h % PALETTES.length] as Palette;
   const variant = Math.floor(h / 7) % 3;
   const shelfmark = `${(h % 900) + 100}.${(Math.floor(h / 13) % 90) + 10}`;

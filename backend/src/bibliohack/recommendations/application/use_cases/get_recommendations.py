@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from bibliohack.recommendations.application.ports import CandidateBatch
 from bibliohack.recommendations.domain.recommendation import Recommendation
 from bibliohack.shared.application.result import Err, Ok
 
@@ -28,15 +29,20 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from bibliohack.recommendations.application.ports import (
-        CandidateBatch,
         CandidateRetriever,
         ColdStartClassifier,
         FeedbackStore,
         RationaleWriter,
+        ReadWorkSpotter,
         RecommendationRepository,
         ShelfTasteReader,
     )
     from bibliohack.shared.application.result import Result
+
+
+# Candidates asked for on top of the list, to replace those already read under
+# another title.
+_SPARE = 6
 
 
 class RecommendationsError(StrEnum):
@@ -65,6 +71,7 @@ class GetRecommendations:
         *,
         shelf: ShelfTasteReader,
         retriever: CandidateRetriever,
+        read_works: ReadWorkSpotter,
         rationales: RationaleWriter,
         repository: RecommendationRepository,
         classifier: ColdStartClassifier,
@@ -73,6 +80,7 @@ class GetRecommendations:
     ) -> None:
         self._shelf = shelf
         self._retriever = retriever
+        self._read_works = read_works
         self._rationales = rationales
         self._repository = repository
         self._classifier = classifier
@@ -104,11 +112,12 @@ class GetRecommendations:
         signals = await self._feedback.weighted_signals(user_id)
         batch = await self._retriever.retrieve(
             user_id,
-            limit=self._limit,
+            limit=self._limit + _SPARE,
             followed_branch_codes=library_codes,
             nearby_only=nearby_only,
             feedback=signals,
         )
+        batch = await self._unread(batch)
         if not batch.candidates:
             # Profile exists but nothing retrievable (e.g. embeddings still
             # catching up). Cache the emptiness too — the fingerprint will
@@ -150,9 +159,10 @@ class GetRecommendations:
         batch = await self._retriever.retrieve_cold_start(
             user_id,
             profile.descriptor,
-            limit=self._limit,
+            limit=self._limit + _SPARE,
             feedback=await self._feedback.weighted_signals(user_id),
         )
+        batch = await self._unread(batch)
         if not batch.candidates:
             await self._repository.replace(user_id, cache_key, ())
             return Ok(
@@ -170,6 +180,14 @@ class GetRecommendations:
                 cold_start=True,
                 inferred_tastes=profile.tastes,
             )
+        )
+
+    async def _unread(self, batch: CandidateBatch) -> CandidateBatch:
+        """The list: the best candidates not read under another title."""
+        read = await self._read_works.already_read(batch.candidates)
+        unread = [c for c in batch.candidates if c.record_id not in read]
+        return CandidateBatch(
+            liked_books=batch.liked_books, candidates=tuple(unread[: self._limit])
         )
 
     async def _decorate_and_store(
@@ -232,7 +250,7 @@ def _cold_start_cache_key(raw_shelf: Sequence[str], feedback_hash: str) -> str:
     book), so a cold-start batch refreshes when the shelf does. 64-char hex,
     same column width as the taste fingerprint.
     """
-    digest = hashlib.sha256(b"coldstart, 2 per author\n")
+    digest = hashlib.sha256(b"coldstart, full list\n")
     for title in raw_shelf:
         digest.update(f"{title}\n".encode())
     digest.update(f"|fb={feedback_hash}|".encode())

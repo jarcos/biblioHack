@@ -6,6 +6,7 @@ import { AvailabilityBadge } from "@/components/AvailabilityBadge";
 import { Cover } from "@/components/Cover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { printedTitle } from "@/lib/title";
 import { useAvailabilityContext, type AvailabilityContext } from "@/lib/useAvailability";
 import { fetchMyBranches } from "@infrastructure/api/branches";
 import {
@@ -237,7 +238,7 @@ function RecommendationCard({
         </div>
         <div className="flex min-w-0 flex-col">
           <h3 className="m-0 line-clamp-2 font-serif text-[1.1rem] font-semibold leading-snug tracking-tight text-foreground">
-            {record.title}
+            {printedTitle(record.title)}
           </h3>
           {record.authors.length > 0 && (
             <p className="m-0 mt-1.5 truncate font-mono text-xs text-faint">

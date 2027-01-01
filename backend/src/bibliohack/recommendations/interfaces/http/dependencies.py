@@ -22,6 +22,7 @@ from bibliohack.recommendations.application.ports import (  # noqa: TC001
     ColdStartClassifier,
     FeedbackStore,
     RationaleWriter,
+    ReadWorkSpotter,
     RecommendationRepository,
     ShelfTasteReader,
 )
@@ -32,6 +33,10 @@ from bibliohack.recommendations.infrastructure.llm.openrouter_cold_start import 
 from bibliohack.recommendations.infrastructure.llm.openrouter_rationales import (
     NullRationaleWriter,
     OpenRouterRationaleWriter,
+)
+from bibliohack.recommendations.infrastructure.llm.openrouter_read_works import (
+    NullReadWorkSpotter,
+    OpenRouterReadWorkSpotter,
 )
 from bibliohack.recommendations.infrastructure.postgres.recommendation_repository import (
     PostgresCandidateRetriever,
@@ -86,6 +91,18 @@ def get_rationale_writer(
     if not settings.semantic_search_enabled or not settings.openrouter_api_key:
         return NullRationaleWriter()
     return OpenRouterRationaleWriter(
+        api_key=settings.openrouter_api_key,
+        model=settings.recommendation_rationale_model,
+        base_url=settings.openrouter_base_url,
+    )
+
+
+def get_read_work_spotter(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ReadWorkSpotter:
+    if not settings.semantic_search_enabled or not settings.openrouter_api_key:
+        return NullReadWorkSpotter()
+    return OpenRouterReadWorkSpotter(
         api_key=settings.openrouter_api_key,
         model=settings.recommendation_rationale_model,
         base_url=settings.openrouter_base_url,

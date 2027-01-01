@@ -57,6 +57,7 @@ class FakeRetriever:
     ) -> CandidateBatch:
         self.calls += 1
         self.last_kwargs = {
+            "limit": limit,
             "followed_branch_codes": followed_branch_codes,
             "nearby_only": nearby_only,
             "feedback": feedback,
@@ -84,6 +85,14 @@ class FakeClassifier:
     async def infer(self, shelf_titles: Sequence[str]) -> ColdStartProfile | None:
         self.calls += 1
         return self._profile
+
+
+class FakeReadWorks:
+    def __init__(self, *record_ids: str) -> None:
+        self._read = frozenset(record_ids)
+
+    async def already_read(self, candidates: Sequence[Candidate]) -> frozenset[str]:
+        return self._read
 
 
 class FakeRationales:
@@ -166,6 +175,7 @@ async def test_empty_profile_short_circuits() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf(None),  # empty raw_shelf by default
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(),
         classifier=classifier,
@@ -183,6 +193,7 @@ async def test_cache_hit_skips_retrieval() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf("fp-1"),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(cached=cached),
         classifier=FakeClassifier(),
@@ -200,6 +211,7 @@ async def test_cache_miss_generates_decorates_and_persists() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf("fp-1"),
         retriever=FakeRetriever(_batch()),
+        read_works=FakeReadWorks(),
         rationales=FakeRationales({"rec-1": "Posguerra íntima, como lo que sueles puntuar alto."}),
         repository=repository,
         classifier=FakeClassifier(),
@@ -221,6 +233,7 @@ async def test_empty_retrieval_is_cached_ok() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf("fp-1"),
         retriever=FakeRetriever(CandidateBatch(liked_books=(), candidates=())),
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=repository,
         classifier=FakeClassifier(),
@@ -237,6 +250,7 @@ async def test_library_context_threads_to_retriever() -> None:
     await GetRecommendations(
         shelf=FakeShelf("fp-1"),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(),
         classifier=FakeClassifier(),
@@ -255,6 +269,7 @@ async def test_library_context_changes_the_cache_key() -> None:
         await GetRecommendations(
             shelf=FakeShelf("fp-1"),
             retriever=FakeRetriever(_batch()),
+            read_works=FakeReadWorks(),
             rationales=FakeRationales(),
             repository=repo,
             classifier=FakeClassifier(),
@@ -283,6 +298,7 @@ async def test_feedback_signals_thread_to_retriever() -> None:
     await GetRecommendations(
         shelf=FakeShelf("fp-1"),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(),
         classifier=FakeClassifier(),
@@ -300,6 +316,7 @@ async def test_feedback_state_busts_the_cache_key() -> None:
         await GetRecommendations(
             shelf=FakeShelf("fp-1"),
             retriever=FakeRetriever(_batch()),
+            read_works=FakeReadWorks(),
             rationales=FakeRationales(),
             repository=repo,
             classifier=FakeClassifier(),
@@ -338,6 +355,7 @@ async def test_cold_start_infers_and_retrieves_when_nothing_matched() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf(None, raw_shelf=("Patria — Aramburu", "Los pilares de la tierra")),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=repository,
         classifier=classifier,
@@ -363,6 +381,7 @@ async def test_cold_start_cache_hit_returns_persisted_tastes() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf(None, raw_shelf=("Patria — Aramburu",)),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(
             cached=cached, cached_tastes=("novela histórica", "guerra civil")
@@ -386,6 +405,7 @@ async def test_cold_start_falls_back_to_empty_profile_when_llm_down() -> None:
     result = await GetRecommendations(
         shelf=FakeShelf(None, raw_shelf=("Algún libro",)),
         retriever=retriever,
+        read_works=FakeReadWorks(),
         rationales=FakeRationales(),
         repository=FakeRepository(),
         classifier=FakeClassifier(None),  # LLM unavailable
@@ -406,6 +426,7 @@ async def test_cold_start_cache_key_busts_when_shelf_changes() -> None:
         await GetRecommendations(
             shelf=FakeShelf(None, raw_shelf=raw_shelf),
             retriever=FakeRetriever(_batch(), cold_start_batch=_cold_batch()),
+            read_works=FakeReadWorks(),
             rationales=FakeRationales(),
             repository=repo,
             classifier=FakeClassifier(ColdStartProfile(descriptor="d")),
@@ -430,6 +451,7 @@ async def test_cold_start_takes_the_feedback_into_account() -> None:
         await GetRecommendations(
             shelf=FakeShelf(None, raw_shelf=("Patria — Aramburu",)),
             retriever=retriever,
+            read_works=FakeReadWorks(),
             rationales=FakeRationales(),
             repository=repo,
             classifier=FakeClassifier(ColdStartProfile(descriptor="d")),
@@ -443,3 +465,23 @@ async def test_cold_start_takes_the_feedback_into_account() -> None:
     after, passed = await run(FakeFeedback(state_hash="read", signals=signals))
     assert after != before
     assert passed == signals
+
+
+async def test_a_book_read_under_another_title_gives_its_place_to_the_next() -> None:
+    """«Fundación» for who has read «Foundation»."""
+    candidates = tuple(Candidate(f"rec-{n}", f"Libro {n}", None, 1 - n / 10) for n in range(4))
+    for shelf in (FakeShelf("fp-1"), FakeShelf(None, raw_shelf=("Foundation — Asimov",))):
+        batch = CandidateBatch(liked_books=(), candidates=candidates)
+        retriever = FakeRetriever(batch, cold_start_batch=batch)
+        result = await GetRecommendations(
+            shelf=shelf,
+            retriever=retriever,
+            read_works=FakeReadWorks("rec-1"),
+            rationales=FakeRationales(),
+            repository=FakeRepository(),
+            classifier=FakeClassifier(ColdStartProfile(descriptor="d")),
+            feedback=FakeFeedback(),
+            limit=2,
+        ).execute("u-1")
+        assert isinstance(result, Ok)
+        assert [r.record_id for r in result.value.recommendations] == ["rec-0", "rec-2"]

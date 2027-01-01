@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from collections import Counter
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, not_, select, text
 from sqlalchemy.orm import selectinload, undefer
 
 from bibliohack.catalog.domain.literary_profile import (
@@ -61,6 +62,7 @@ if TYPE_CHECKING:
     # (record, distance), and (title, author, matched_record_id, rating).
     _Neighbour = Row[tuple[BibliographicRecordModel, float]]
     _ShelfBook = Row[tuple[str, str | None, UUID | None, int | None]]
+    _Conditions = Sequence[ColumnElement[bool]]
 
     from bibliohack.catalog.application.ports import Embedder
 
@@ -74,16 +76,16 @@ _MAX_PROFILE_BOOKS = 50
 # taste similarity. Deliberately small, mirroring the canon relevance boost.
 _LIBRARY_BOOST = 0.05
 
-# How many records to read for a list of `limit` works: several are editions of
-# one work, or of a book the reader has. The nearest 12 works took 12 to 20
-# records in five searches of 2027-01-01, before taking out the shelf. If the
-# first read falls short, a second one asks for `_MAX_POOL`.
+# Records read per round for a list of `limit` works: most are editions of one
+# work, or of a book the reader has.
 _POOL_FACTOR = 5
 _MAX_POOL = 200
 
 # A reader of one author's books gets that author at the top of the whole ranking:
-# the first list of 2027-01-01 was twelve books by Asimov.
+# on 2027-01-01 the 200 nearest records to one shelf were by two authors. Once an
+# author has these places, the next round leaves their records out.
 _MAX_PER_AUTHOR = 2
+_MAX_ROUNDS = 6
 
 # «Only nearby» walks the index past everything the followed libraries don't
 # hold, and pgvector gives up after 20,000 records. Measured on the NAS on
@@ -118,7 +120,7 @@ _EXCLUDING_SIGNALS = frozenset(
 _EMPTY_FEEDBACK_HASH = ""
 # Part of the cache key: change it when the engine would give another list for
 # the same shelf, so the stored ones are not served.
-_ENGINE_VERSION = b"works, 2 per author\n"
+_ENGINE_VERSION = b"works, 2 per author, full list\n"
 
 
 class PostgresRecommendationRepository:
@@ -371,16 +373,17 @@ class PostgresCandidateRetriever:
             BibliographicRecordModel.literary_form.in_(default_scope_forms()),
         )
 
-        async def nearest(size: int) -> Sequence[_Neighbour]:
+        async def nearest(size: int, where: _Conditions) -> Sequence[_Neighbour]:
+            where = (*recommendable, *where)
             if codes and nearby_only:
-                return await self._nearest_held_in(codes, centroid, where=recommendable, limit=size)
-            return await self._nearest(centroid, where=recommendable, limit=size)
+                return await self._nearest_held_in(codes, centroid, where=where, limit=size)
+            return await self._nearest(centroid, where=where, limit=size)
 
-        # Boost mode re-ranks the whole pool, so nearby titles a bit further down
+        # Boost mode re-ranks each pool, so nearby titles a bit further down
         # the taste ranking can surface, and of a work, the edition held nearby.
         boosted_codes = codes if not nearby_only else None
         candidates = await self._distinct_works(
-            nearest, known=known, limit=limit, boosted_codes=boosted_codes
+            nearest, shelf=shelf, known=known, limit=limit, boosted_codes=boosted_codes
         )
         return CandidateBatch(liked_books=liked_books, candidates=candidates)
 
@@ -416,7 +419,8 @@ class PostgresCandidateRetriever:
             BibliographicRecordModel.literary_form.in_(default_scope_forms()),
         )
         candidates = await self._distinct_works(
-            lambda size: self._nearest(vector, where=recommendable, limit=size),
+            lambda size, where: self._nearest(vector, where=(*recommendable, *where), limit=size),
+            shelf=shelf,
             known=await self._known_works(shelf, feedback),
             limit=limit,
         )
@@ -424,49 +428,56 @@ class PostgresCandidateRetriever:
 
     async def _distinct_works(
         self,
-        nearest: Callable[[int], Awaitable[Sequence[_Neighbour]]],
+        nearest: Callable[[int, _Conditions], Awaitable[Sequence[_Neighbour]]],
         *,
+        shelf: Sequence[_ShelfBook],
         known: WorkSet,
         limit: int,
         boosted_codes: list[str] | None = None,
     ) -> tuple[Candidate, ...]:
-        """The best record of each of the `limit` nearest works not in `known`, at most
-        `_MAX_PER_AUTHOR` of an author. Fewer when the pool doesn't hold that many."""
+        """The best record of each of the nearest works not in `known`, at most
+        `_MAX_PER_AUTHOR` of an author (or without one).
+
+        Goes in rounds: each leaves out the records already read and the authors
+        that have their places, until there are `limit` works or no more records.
+        """
+        size = min(limit * _POOL_FACTOR, _MAX_POOL)
+        shelved = [(book.title, Work.of(book.title, book.author)) for book in shelf]
         picked: list[Candidate] = []
-        for size in sorted({min(limit * _POOL_FACTOR, _MAX_POOL), _MAX_POOL}):
-            rows = await nearest(size)
-            held = (
-                await self._held_in(
-                    boosted_codes, [row.BibliographicRecordModel.id for row in rows]
-                )
-                if boosted_codes
-                else frozenset()
-            )
-            scored = [
-                (row.BibliographicRecordModel, _score(row, held=held))
-                for row in rows
-                if _work(row.BibliographicRecordModel) not in known
-            ]
+        seen = WorkSet()
+        places: Counter[frozenset[str]] = Counter()
+        read: list[UUID] = []
+        full: list[ColumnElement[bool]] = []
+        for _ in range(_MAX_ROUNDS):
+            rows = await nearest(size, (BibliographicRecordModel.id.not_in(read), *full))
+            ids = [row.BibliographicRecordModel.id for row in rows]
+            read += ids
+            held = await self._held_in(boosted_codes, ids) if boosted_codes else frozenset()
+            scored = [(row.BibliographicRecordModel, _score(row, held=held)) for row in rows]
             scored.sort(key=lambda pair: pair[1], reverse=True)  # stable: ties keep their order
-            picked, seen = [], WorkSet()
-            by_author: Counter[frozenset[str]] = Counter()
             for record, score in scored:
                 work = _work(record)
-                if work in seen or by_author[work.names] >= _MAX_PER_AUTHOR:
+                if work in known or work in seen or places[work.names] >= _MAX_PER_AUTHOR:
                     continue
                 seen.add(work)
-                if work.names:
-                    by_author[work.names] += 1
+                places[work.names] += 1
+                author = _first_author(record)
+                if places[work.names] == _MAX_PER_AUTHOR:
+                    full.append(_not_by(author))
                 picked.append(
                     Candidate(
                         record_id=str(record.id),
                         title=record.title,
-                        author=_first_author(record),
+                        author=author,
                         score=score,
+                        shelf_by_author=tuple(
+                            title for title, book in shelved if work.shares_author_with(book)
+                        ),
                     )
                 )
             if len(picked) >= limit or len(rows) < size:
                 break
+        picked.sort(key=lambda candidate: candidate.score, reverse=True)
         return tuple(picked[:limit])
 
     async def _nearest(
@@ -614,6 +625,18 @@ def _taste_anchors(shelf: Sequence[_ShelfBook]) -> list[UUID]:
 def _excluded_ids(shelf: Sequence[_ShelfBook], feedback: WeightedSignals | None) -> list[UUID]:
     owned = [book.matched_record_id for book in shelf if book.matched_record_id is not None]
     return owned + [UUID(rid) for rid in (feedback.excluded if feedback is not None else ())]
+
+
+def _not_by(author: str | None) -> ColumnElement[bool]:
+    """Records not by `author`, however their dates are printed («Asimov, Isaac (1920-1992)»).
+
+    Written as NOT LIKE because Postgres expects it to keep most rows. It expects
+    `strpos(...) = 0` to keep one in 200: with two authors it left the vector index
+    and read every record, over 60 s (2027-01-01).
+    """
+    authors = func.lower(func.coalesce(BibliographicRecordModel.authors_text, ""))
+    name = re.split(r"[(\[\d]", author or "", maxsplit=1)[0].strip(" .,").lower()
+    return not_(authors.contains(name, autoescape=True)) if name else authors != ""
 
 
 def _score(row: _Neighbour, *, held: frozenset[UUID]) -> float:

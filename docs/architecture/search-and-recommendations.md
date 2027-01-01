@@ -122,11 +122,16 @@ The badge answers «can I borrow this near me?»:
    The catalogue has a record per edition and nothing that joins them, so two records are
    one work if they share the title and a surname (`catalog/domain/work.py`). Shelf books
    are compared by what the reader's export says, so those without a match in the
-   catalogue are left out too. A list of 12 reads 60 records, and 200 if they
-   aren't enough. An author has two places at most, so a list can be shorter.
-3. **Reasons**: an LLM writes why each one fits, one call per new list, with a cheap paid
-   model (`RECOMMENDATION_RATIONALE_MODEL`, about $0.0005). If it fails, they go without
-   text.
+   catalogue are left out too. An author has two places at most. The nearest records are
+   mostly by a few authors, so the search goes in rounds of 90 records, leaving out the
+   authors with their places taken, until the list is full (up to 6 rounds).
+3. **Books read under another title**: nothing in the catalogue says that «Fundación» is
+   «Foundation». One call to an LLM compares the candidates with the shelf books of the
+   same author, and takes off those already read. If it fails, they stay.
+4. **Reasons**: an LLM writes why each one fits. If it fails, they go without text.
+
+   Both calls use a cheap paid model (`RECOMMENDATION_RATIONALE_MODEL`), about $0.001 per
+   new list.
 
 The result is cached under a key made of the shelf, the libraries and the feedback,
 so any change produces a new list.

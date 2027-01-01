@@ -18,6 +18,7 @@ from bibliohack.recommendations.interfaces.http.dependencies import (
     get_cold_start_classifier,
     get_feedback_store,
     get_rationale_writer,
+    get_read_work_spotter,
     get_recommendation_repository,
     get_shelf_taste_reader,
 )
@@ -25,6 +26,7 @@ from tests.recommendations.test_get_recommendations import (
     FakeClassifier,
     FakeFeedback,
     FakeRationales,
+    FakeReadWorks,
     FakeRepository,
     FakeRetriever,
     FakeShelf,
@@ -56,6 +58,7 @@ def _app(
         CandidateBatch(liked_books=(), candidates=())
     )
     app.dependency_overrides[get_rationale_writer] = FakeRationales
+    app.dependency_overrides[get_read_work_spotter] = lambda: FakeReadWorks()
     app.dependency_overrides[get_recommendation_repository] = FakeRepository
     app.dependency_overrides[get_cold_start_classifier] = lambda: FakeClassifier(classifier_profile)
     # A shared feedback fake so the POST test can inspect what was recorded and

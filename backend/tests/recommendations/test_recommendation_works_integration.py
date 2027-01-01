@@ -186,11 +186,30 @@ async def test_an_author_takes_two_places_at_most(session: AsyncSession) -> None
     assert await _recommended(session, user_id) == [nemesis, azazel, ubik]
 
 
-async def test_books_without_an_author_are_not_taken_for_one(session: AsyncSession) -> None:
+async def test_authors_with_their_places_taken_do_not_leave_the_list_short(
+    session: AsyncSession,
+) -> None:
+    """2027-01-01: the nearest records were all by two authors, and the list had 4 books."""
     anchor = await _book(session, 1, "El anclado.", "Autora, Una", 1.0)
-    anonymous = [
-        await _book(session, titn, title, "", 1 - titn / 20)
-        for titn, title in ((2, "Cantar."), (3, "Lazarillo."), (4, "Romancero."))
-    ]
+    expected = []
+    for block, author in enumerate(("Asimov, Isaac (1920-1992)", "Autor%_, Él", "")):
+        for n in range(15):
+            titn = 2 + block * 15 + n
+            book = await _book(session, titn, f"Obra {titn}.", author, 0.95 - titn / 200)
+            if n < 2:
+                expected.append(book)
+    last = await _book(session, 90, "Ubik.", "Dick, Philip K.", 0.5)
     user_id = await _seed_reader_with_shelf(session, [UUID(anchor)])
-    assert await _recommended(session, user_id) == anonymous
+    assert await _recommended(session, user_id, limit=7) == [*expected, last]
+
+
+async def test_a_candidate_carries_what_the_shelf_has_by_its_author(
+    session: AsyncSession,
+) -> None:
+    anchor = await _book(session, 1, "El anclado.", "Autora, Una", 1.0)
+    await _book(session, 2, "Fundación / Isaac Asimov.", "Asimov, Isaac (1920-1992)", 0.9)
+    await _book(session, 3, "Ubik.", "Dick, Philip K.", 0.8)
+    user_id = await _seed_reader_with_shelf(session, [UUID(anchor)])
+    await _shelve_unmatched(session, user_id, "Foundation (Foundation, #1)", "Isaac Asimov")
+    batch = await PostgresCandidateRetriever(session).retrieve(user_id, limit=10)
+    assert [c.shelf_by_author for c in batch.candidates] == [("Foundation (Foundation, #1)",), ()]

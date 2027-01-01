@@ -25,6 +25,7 @@ from bibliohack.recommendations.infrastructure.llm.openrouter_rationales import 
 from bibliohack.recommendations.interfaces.http.dependencies import (
     get_cold_start_classifier,
     get_rationale_writer,
+    get_read_work_spotter,
 )
 from bibliohack.shared.infrastructure.settings import Settings
 
@@ -86,6 +87,7 @@ def test_awake_with_a_key_semantic_search_has_its_collaborators() -> None:
     writer = get_rationale_writer(settings)
     assert isinstance(writer, OpenRouterRationaleWriter)
     assert writer.model == settings.recommendation_rationale_model
+    assert type(get_read_work_spotter(settings)).__name__ == "OpenRouterReadWorkSpotter"
 
 
 def test_semantic_search_disabled_calls_no_paid_service() -> None:
@@ -94,4 +96,5 @@ def test_semantic_search_disabled_calls_no_paid_service() -> None:
     assert get_embedder(settings) is None
     assert isinstance(get_query_rewriter(settings), NullQueryRewriter)
     assert type(get_rationale_writer(settings)).__name__ == "NullRationaleWriter"
+    assert type(get_read_work_spotter(settings)).__name__ == "NullReadWorkSpotter"
     assert type(get_cold_start_classifier(settings)).__name__ == "NullColdStartClassifier"

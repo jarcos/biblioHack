@@ -24,6 +24,7 @@ from bibliohack.recommendations.application.ports import (  # noqa: TC001
     ColdStartClassifier,
     FeedbackStore,
     RationaleWriter,
+    ReadWorkSpotter,
     RecommendationRepository,
     ShelfTasteReader,
 )
@@ -38,6 +39,7 @@ from bibliohack.recommendations.interfaces.http.dependencies import (
     get_cold_start_classifier,
     get_feedback_store,
     get_rationale_writer,
+    get_read_work_spotter,
     get_recommendation_repository,
     get_shelf_taste_reader,
 )
@@ -64,6 +66,7 @@ async def get_recommendations(
     session: Annotated[AsyncSession, Depends(get_tx_session)],
     shelf: Annotated[ShelfTasteReader, Depends(get_shelf_taste_reader)],
     retriever: Annotated[CandidateRetriever, Depends(get_candidate_retriever)],
+    read_works: Annotated[ReadWorkSpotter, Depends(get_read_work_spotter)],
     rationales: Annotated[RationaleWriter, Depends(get_rationale_writer)],
     repository: Annotated[RecommendationRepository, Depends(get_recommendation_repository)],
     classifier: Annotated[ColdStartClassifier, Depends(get_cold_start_classifier)],
@@ -83,6 +86,7 @@ async def get_recommendations(
     result = await GetRecommendations(
         shelf=shelf,
         retriever=retriever,
+        read_works=read_works,
         rationales=rationales,
         repository=repository,
         classifier=classifier,
