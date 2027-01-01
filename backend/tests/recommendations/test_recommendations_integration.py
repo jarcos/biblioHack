@@ -13,6 +13,7 @@ import os
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -386,8 +387,9 @@ async def test_the_taste_ranking_is_served_by_the_hnsw_index(
     """2027-01-01: ordering by (distance, titn) made Postgres read every vector,
     over the API's 30 s limit, so a new list of recommendations failed."""
     anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
-    near = await _seed_record(session, 2, "El cercano", _vector(a0=0.9, a1=0.1))
-    await _hold(session, near, "HU01")
+    for titn in range(2, 2 + recommendation_repository._POOL_FACTOR):  # a full first read
+        near = await _seed_record(session, titn, f"Cercano {titn}", _vector(a0=0.9, a1=0.1))
+        await _hold(session, near, "HU01")
     user_id = await _seed_reader_with_shelf(session, [anchor])
 
     plans = await _knn_plans(
@@ -407,7 +409,7 @@ async def test_the_cold_start_ranking_is_served_by_the_hnsw_index(session: Async
     plans = await _knn_plans(
         session,
         PostgresCandidateRetriever(session, embedder=_Embedder()).retrieve_cold_start(
-            "novela", limit=1
+            str(uuid4()), "novela", limit=1
         ),
     )
 
@@ -421,7 +423,7 @@ async def test_cold_start_ranks_by_distance_and_then_by_titn(session: AsyncSessi
     twin_a = await _seed_record(session, 2, "Gemelo A", _vector(a0=0.9, a1=0.1))
 
     batch = await PostgresCandidateRetriever(session, embedder=_Embedder()).retrieve_cold_start(
-        "novela", limit=10
+        str(uuid4()), "novela", limit=10
     )
 
     assert [c.record_id for c in batch.candidates] == [str(twin_a), str(twin_b), str(far)]

@@ -52,8 +52,8 @@ class WeightedSignals:
     `weights` maps a record_id to its (non-zero) centroid weight: a `like` /
     `more_like_this` pulls the taste centroid toward that record (+), a
     `dislike` pushes it away (-). `excluded` is the hard-drop set - every
-    `dislike` **and** `not_interested` record, which must never resurface in a
-    batch regardless of taste similarity. A `dislike` therefore appears in
+    `dislike`, `not_interested` and `read` record, which must never resurface in a
+    batch, in any edition, regardless of taste similarity. A `dislike` therefore appears in
     both. Empty on a user who has given no feedback (retrieval is unchanged).
     """
 
@@ -123,7 +123,8 @@ class CandidateRetriever(Protocol):
     ) -> CandidateBatch:
         """Nearest unread records to the user's taste centroid.
 
-        Excludes everything already on the user's shelf. Empty batch when
+        At most one record per work, and none of a work already on the user's
+        shelf, whatever the edition and matched or not. Empty batch when
         the profile can't be built (no matched books / no embeddings yet).
 
         Library-aware (L4): when ``followed_branch_codes`` is given, records
@@ -134,18 +135,25 @@ class CandidateRetriever(Protocol):
 
         Feedback-aware (chat-recs P1, §4): when ``feedback`` is given, the
         centroid becomes a weighted mean - liked records pull it toward them,
-        disliked ones push it away - and every excluded record (disliked or
-        not-interested) is hard-dropped from the results. None -> today's plain
+        disliked ones push it away - and every excluded record (disliked,
+        not-interested or read) is hard-dropped, with its other editions. None -> today's plain
         shelf-centroid behaviour.
         """
         ...
 
-    async def retrieve_cold_start(self, descriptor: str, *, limit: int) -> CandidateBatch:
+    async def retrieve_cold_start(
+        self,
+        user_id: str,
+        descriptor: str,
+        *,
+        limit: int,
+        feedback: WeightedSignals | None = None,
+    ) -> CandidateBatch:
         """KNN over the catalogue from an inferred taste `descriptor` (§8.3.3).
 
         Used when the user has no catalogue-matched books to build a centroid
         from: the descriptor is embedded and ranked by cosine distance, with
-        the same literary scope filter as taste-based retrieval. Empty batch
+        the same literary scope filter and exclusions as `retrieve`. Empty batch
         when no embedder is available or embedding fails (the caller then
         degrades to the empty-profile response).
         """

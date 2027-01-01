@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import {
+  FEEDBACK_SIGNALS,
   RecommendationsResponseSchema,
+  dismisses,
   fetchRecommendations,
   sendFeedback,
 } from "../src/infrastructure/api/recommendations";
@@ -110,5 +112,11 @@ describe("sendFeedback", () => {
     await expect(
       sendFeedback("http://api.test", { recordId: "x", signal: "read_rating" as never }),
     ).rejects.toThrow(/422/);
+  });
+});
+
+describe("dismisses", () => {
+  it("drops the card for everything but the likes", () => {
+    expect(FEEDBACK_SIGNALS.filter(dismisses)).toEqual(["dislike", "not_interested", "read"]);
   });
 });

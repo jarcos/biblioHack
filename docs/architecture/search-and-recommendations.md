@@ -109,15 +109,21 @@ The badge answers «can I borrow this near me?»:
    | Like, «más como esto» | +0.7 | |
    | Dislike | −0.5 | The book is never shown again |
    | «No me interesa» | 0 | The book is never shown again |
+   | «Ya lo he leído» | 0 | The book is never shown again. It is not added to the shelf |
 
-2. **Candidates**: nearest records to that average, without the books already on the
-   shelf. Those available in followed libraries get a small boost (0.05), or are the
+2. **Candidates**: nearest works to that average, without the books on the shelf or
+   dismissed, in any edition. Those available in followed libraries get a small boost (0.05), or are the
    only ones with `nearby=true`.
    Both ways walk the vector index, like semantic search, because reading every vector
    takes more than the API's limit of 30 s. With `nearby=true` the walk skips what the
    followed libraries don't hold, up to 400,000 records: about 1 s for most libraries and
    up to 5 s for the smallest. If it ends without filling the list, the few books they
    hold are ranked one by one.
+   The catalogue has a record per edition and nothing that joins them, so two records are
+   one work if they share the title and a surname (`catalog/domain/work.py`). Shelf books
+   are compared by what the reader's export says, so those without a match in the
+   catalogue are left out too. A list of 12 reads 60 records, and 200 if they
+   aren't enough.
 3. **Reasons**: the LLM writes why each one fits. If it fails, they go without text.
 
 The result is cached under a key made of the shelf, the libraries and the feedback,

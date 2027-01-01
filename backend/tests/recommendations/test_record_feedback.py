@@ -20,6 +20,7 @@ from tests.recommendations.test_get_recommendations import FakeFeedback
         FeedbackSignal.DISLIKE,
         FeedbackSignal.MORE_LIKE_THIS,
         FeedbackSignal.NOT_INTERESTED,
+        FeedbackSignal.READ,
     ],
 )
 async def test_button_signals_are_recorded(signal: FeedbackSignal) -> None:

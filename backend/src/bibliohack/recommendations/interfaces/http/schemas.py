@@ -54,14 +54,14 @@ class RecommendationsResponseSchema(BaseModel):
 class FeedbackRequestSchema(BaseModel):
     """A single feedback press on a recommended record (chat-recs P1, §D4).
 
-    `signal` is constrained to the four button signals P1 exposes — the
+    `signal` is constrained to the button signals — the
     `read_rating` value exists in the domain enum but is P2's mark-read writer,
     so it is not accepted here. `record_id` is the catalogue record's UUID (the
     same id the item cards render from).
     """
 
     record_id: UUID
-    signal: Literal["like", "dislike", "more_like_this", "not_interested"]
+    signal: Literal["like", "dislike", "more_like_this", "not_interested", "read"]
 
 
 class FeedbackResponseSchema(BaseModel):

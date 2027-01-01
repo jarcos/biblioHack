@@ -134,7 +134,8 @@ class GetRecommendations:
             # LLM unavailable / no key → behave exactly as before.
             return Err(RecommendationsError.EMPTY_PROFILE)
 
-        cache_key = _cold_start_cache_key(raw_shelf)
+        feedback_hash = await self._feedback.state_hash(user_id)
+        cache_key = _cold_start_cache_key(raw_shelf, feedback_hash)
         cached = await self._repository.get_cached(user_id, cache_key)
         if cached is not None:
             # Tastes are persisted with the batch, so the chips survive a reload.
@@ -146,7 +147,12 @@ class GetRecommendations:
                 )
             )
 
-        batch = await self._retriever.retrieve_cold_start(profile.descriptor, limit=self._limit)
+        batch = await self._retriever.retrieve_cold_start(
+            user_id,
+            profile.descriptor,
+            limit=self._limit,
+            feedback=await self._feedback.weighted_signals(user_id),
+        )
         if not batch.candidates:
             await self._repository.replace(user_id, cache_key, ())
             return Ok(
@@ -219,14 +225,15 @@ def _cache_key(
     return digest.hexdigest()
 
 
-def _cold_start_cache_key(raw_shelf: Sequence[str]) -> str:
-    """A cache key over the raw shelf titles, namespaced from taste fingerprints.
+def _cold_start_cache_key(raw_shelf: Sequence[str], feedback_hash: str) -> str:
+    """A cache key over the raw shelf titles and the feedback, namespaced from taste fingerprints.
 
     Busts as soon as the imported titles change (e.g. a re-import or a new
     book), so a cold-start batch refreshes when the shelf does. 64-char hex,
     same column width as the taste fingerprint.
     """
-    digest = hashlib.sha256(b"coldstart\n")
+    digest = hashlib.sha256(b"coldstart-works\n")
     for title in raw_shelf:
         digest.update(f"{title}\n".encode())
+    digest.update(f"|fb={feedback_hash}|".encode())
     return digest.hexdigest()

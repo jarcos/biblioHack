@@ -30,12 +30,23 @@ export const RecommendationsResponseSchema = z.object({
 });
 export type RecommendationsResponse = z.infer<typeof RecommendationsResponseSchema>;
 
-/** The four feedback signals P1 exposes (chat-recs §D4). `read_rating` is P2. */
-export const FEEDBACK_SIGNALS = ["like", "dislike", "more_like_this", "not_interested"] as const;
+/** The feedback buttons (chat-recs §D4). `read_rating` is P2. */
+export const FEEDBACK_SIGNALS = [
+  "like",
+  "dislike",
+  "more_like_this",
+  "not_interested",
+  "read",
+] as const;
 export type FeedbackSignal = (typeof FEEDBACK_SIGNALS)[number];
 
+/** Signals that take the book off the list, now and in every later batch. */
+export function dismisses(signal: FeedbackSignal): boolean {
+  return signal === "dislike" || signal === "not_interested" || signal === "read";
+}
+
 /** `POST /api/recommendations/feedback` — record one like/dislike/«más como
- * esto»/«no me interesa» on a recommended record. Writing the signal busts the
+ * esto»/«no me interesa»/«ya lo he leído» on a recommended record. Writing the signal busts the
  * server-side cache (§D4), so the next `fetchRecommendations` regenerates. */
 export async function sendFeedback(
   apiBaseUrl: string,

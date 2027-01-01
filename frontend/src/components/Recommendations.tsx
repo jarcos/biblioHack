@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Sparkles, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { BookCheck, Sparkles, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 
 import { AvailabilityBadge } from "@/components/AvailabilityBadge";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useAvailabilityContext, type AvailabilityContext } from "@/lib/useAvailability";
 import { fetchMyBranches } from "@infrastructure/api/branches";
 import {
+  dismisses,
   fetchRecommendations,
   sendFeedback,
   type FeedbackSignal,
@@ -80,8 +81,8 @@ function RecommendationsInner({ apiBaseUrl }: Props): ReactElement {
     return () => controller.abort();
   }, [apiBaseUrl, nearby]);
 
-  // One feedback press (chat-recs §D4). "No me interesa" / "no me gusta" drop
-  // the card straight away — the server has busted the cache, so the batch
+  // One feedback press (chat-recs §D4). "No me interesa", "no me gusta" and
+  // "ya lo he leído" drop the card straight away — the server has busted the cache, so the batch
   // regenerates on the next visit; we don't refetch mid-scroll and yank the
   // grid out from under the reader. Likes stay put (the card acknowledges
   // itself). Fire-and-forget: a failed write just leaves the card in place.
@@ -90,7 +91,7 @@ function RecommendationsInner({ apiBaseUrl }: Props): ReactElement {
       void sendFeedback(apiBaseUrl, { recordId, signal }).catch(() => {
         /* best-effort: the next batch will still reflect a successful write */
       });
-      if (signal === "dislike" || signal === "not_interested") {
+      if (dismisses(signal)) {
         setItems((current) =>
           current === null ? current : current.filter((i) => i.record_id !== recordId),
         );
@@ -287,7 +288,7 @@ function RecommendationCard({
 /**
  * Feedback bar (chat-recs P1, §D4): the reader's return channel on each card.
  * Positive signals (me gusta / más como esto) acknowledge in place; the
- * negative ones (no me gusta / no me interesa) drop the card, handled by the
+ * rest (ya lo he leído / no me gusta / no me interesa) drop the card, handled by the
  * parent. Icon-only, so every button carries an aria-label + title.
  */
 function FeedbackBar({ onSignal }: { onSignal: (signal: FeedbackSignal) => void }): ReactElement {
@@ -316,6 +317,9 @@ function FeedbackBar({ onSignal }: { onSignal: (signal: FeedbackSignal) => void 
         <Sparkles className="h-4 w-4" aria-hidden="true" />
       </FeedbackButton>
       <span className="flex-1" />
+      <FeedbackButton label="Ya lo he leído" onClick={() => press("read")}>
+        <BookCheck className="h-4 w-4" aria-hidden="true" />
+      </FeedbackButton>
       <FeedbackButton label="No me gusta" onClick={() => press("dislike")}>
         <ThumbsDown className="h-4 w-4" aria-hidden="true" />
       </FeedbackButton>

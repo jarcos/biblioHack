@@ -63,8 +63,16 @@ class FakeRetriever:
         }
         return self._batch
 
-    async def retrieve_cold_start(self, descriptor: str, *, limit: int) -> CandidateBatch:
+    async def retrieve_cold_start(
+        self,
+        user_id: str,
+        descriptor: str,
+        *,
+        limit: int,
+        feedback: WeightedSignals | None = None,
+    ) -> CandidateBatch:
         self.cold_start_calls += 1
+        self.last_kwargs = {"feedback": feedback}
         return self._cold_start_batch
 
 
@@ -410,3 +418,28 @@ async def test_cold_start_cache_key_busts_when_shelf_changes() -> None:
     one = await key_for(("Patria — Aramburu",))
     two = await key_for(("Patria — Aramburu", "Otra novela"))
     assert one != two
+
+
+async def test_cold_start_takes_the_feedback_into_account() -> None:
+    """A book dismissed from a cold-start list must not be in the next one."""
+    signals = WeightedSignals(excluded=frozenset({"rec-7"}))
+
+    async def run(feedback: FakeFeedback) -> tuple[str, object]:
+        repo = FakeRepository()
+        retriever = FakeRetriever(_batch(), cold_start_batch=_cold_batch())
+        await GetRecommendations(
+            shelf=FakeShelf(None, raw_shelf=("Patria — Aramburu",)),
+            retriever=retriever,
+            rationales=FakeRationales(),
+            repository=repo,
+            classifier=FakeClassifier(ColdStartProfile(descriptor="d")),
+            feedback=feedback,
+            limit=10,
+        ).execute("u-1")
+        assert repo.replaced is not None
+        return repo.replaced[0], retriever.last_kwargs["feedback"]
+
+    before, _ = await run(FakeFeedback())
+    after, passed = await run(FakeFeedback(state_hash="read", signals=signals))
+    assert after != before
+    assert passed == signals

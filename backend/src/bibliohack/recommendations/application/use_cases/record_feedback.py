@@ -34,6 +34,7 @@ _P1_SIGNALS = frozenset(
         FeedbackSignal.DISLIKE,
         FeedbackSignal.MORE_LIKE_THIS,
         FeedbackSignal.NOT_INTERESTED,
+        FeedbackSignal.READ,
     }
 )
 

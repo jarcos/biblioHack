@@ -9,7 +9,8 @@ Three small classes over one session:
   user's best-loved matched books into a taste centroid (Python-side mean —
   a profile is ≤50 vectors, no need for in-DB aggregation), then pgvector
   cosine KNN over the catalogue, excluding the whole shelf, with the same
-  literary scope filter search uses.
+  literary scope filter search uses. The catalogue has a record per edition, so
+  exclusions and the final list go by work (`catalog/domain/work.py`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from bibliohack.catalog.domain.literary_profile import (
     default_scope_audiences,
     default_scope_forms,
 )
+from bibliohack.catalog.domain.work import Work, WorkSet
 from bibliohack.catalog.infrastructure.postgres.knn_sql import (
     KNN_EF_SEARCH,
     cosine_distance_to,
@@ -49,11 +51,15 @@ from bibliohack.recommendations.infrastructure.postgres.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from sqlalchemy import Row, Select
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
+
+    # (record, distance), and (title, author, matched_record_id, rating).
+    _Neighbour = Row[tuple[BibliographicRecordModel, float]]
+    _ShelfBook = Row[tuple[str, str | None, UUID | None, int | None]]
 
     from bibliohack.catalog.application.ports import Embedder
 
@@ -66,6 +72,11 @@ _MAX_PROFILE_BOOKS = 50
 # trim — so nearby titles surface without letting library availability override
 # taste similarity. Deliberately small, mirroring the canon relevance boost.
 _LIBRARY_BOOST = 0.05
+
+# How many records to read for a list of `limit` works: several are editions of
+# one work, or of a book the reader has. The nearest 12 works took 12 to 20
+# records in five searches of 2027-01-01, before taking out the shelf. If the
+# first read falls short, a second one asks for `_MAX_POOL`.
 _POOL_FACTOR = 5
 _MAX_POOL = 200
 
@@ -91,12 +102,18 @@ _FEEDBACK_WEIGHTS: dict[FeedbackSignal, float] = {
     FeedbackSignal.MORE_LIKE_THIS: 0.7,
     FeedbackSignal.DISLIKE: -0.5,
     FeedbackSignal.NOT_INTERESTED: 0.0,
+    FeedbackSignal.READ: 0.0,
 }
 # Latest signals in these states are dropped from every batch, similarity aside.
-_EXCLUDING_SIGNALS = frozenset({FeedbackSignal.DISLIKE, FeedbackSignal.NOT_INTERESTED})
+_EXCLUDING_SIGNALS = frozenset(
+    {FeedbackSignal.DISLIKE, FeedbackSignal.NOT_INTERESTED, FeedbackSignal.READ}
+)
 # Stable digest for "this user has given no feedback" — keeps their cache key
 # identical to the pre-P1 shelf fingerprint (no needless regeneration).
 _EMPTY_FEEDBACK_HASH = ""
+# Part of the cache key: change it when the engine would give another list for
+# the same shelf, so the stored ones are not served.
+_ENGINE_VERSION = b"works\n"
 
 
 class PostgresRecommendationRepository:
@@ -265,7 +282,7 @@ class PostgresShelfTasteReader:
         ).all()
         if not any(row.matched_record_id is not None for row in rows):
             return None  # no catalogue-matched books → no taste profile
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(_ENGINE_VERSION)
         for row in rows:
             digest.update(
                 f"{row.source_book_id}|{row.shelf}|{row.rating}|{row.matched_record_id}\n".encode()
@@ -304,7 +321,8 @@ class PostgresCandidateRetriever:
         nearby_only: bool = False,
         feedback: WeightedSignals | None = None,
     ) -> CandidateBatch:
-        owned_ids, profile_ids = await self._profile_record_ids(UUID(user_id))
+        shelf = await self._shelf(UUID(user_id))
+        profile_ids = _taste_anchors(shelf)
         if not profile_ids:
             return CandidateBatch(liked_books=(), candidates=())
 
@@ -333,56 +351,42 @@ class PostgresCandidateRetriever:
         centroid = _weighted_mean(weighted)
         liked_books = tuple(_label(row) for row in anchor_rows)
 
-        # Every disliked / not-interested record is hard-dropped, on top of the
-        # shelf itself (never recommend what's owned).
-        excluded_ids = list(owned_ids)
-        if feedback is not None and feedback.excluded:
-            excluded_ids += [UUID(rid) for rid in feedback.excluded]
+        # The shelf and every dismissed record are hard-dropped: the records here,
+        # and below their other editions. The anchors are already read, and say
+        # how the catalogue writes what the shelf may hold in another language.
+        known = await self._known_works(shelf, feedback)
+        for row in anchor_rows:
+            known.add(_work(row))
 
         codes = followed_branch_codes or None
         recommendable = (
             BibliographicRecordModel.embedding.is_not(None),
-            BibliographicRecordModel.id.not_in(excluded_ids),
+            BibliographicRecordModel.id.not_in(_excluded_ids(shelf, feedback)),
             BibliographicRecordModel.audience.in_(default_scope_audiences()),
             BibliographicRecordModel.literary_form.in_(default_scope_forms()),
         )
-        if codes and nearby_only:
-            result = await self._nearest_held_in(codes, centroid, where=recommendable, limit=limit)
-        else:
-            # Boost mode: widen the pool so nearby titles a bit further down
-            # the taste ranking can still surface after the bump.
-            fetch_n = min(limit * _POOL_FACTOR, _MAX_POOL) if codes else limit
-            result = await self._nearest(centroid, where=recommendable, limit=fetch_n)
 
-        boosting = codes is not None and not nearby_only
-        held = (
-            await self._held_in(codes, [row.BibliographicRecordModel.id for row in result])
-            if codes and boosting
-            else frozenset()
+        async def nearest(size: int) -> Sequence[_Neighbour]:
+            if codes and nearby_only:
+                return await self._nearest_held_in(codes, centroid, where=recommendable, limit=size)
+            return await self._nearest(centroid, where=recommendable, limit=size)
+
+        # Boost mode re-ranks the whole pool, so nearby titles a bit further down
+        # the taste ranking can surface, and of a work, the edition held nearby.
+        boosted_codes = codes if not nearby_only else None
+        candidates = await self._distinct_works(
+            nearest, known=known, limit=limit, boosted_codes=boosted_codes
         )
-        candidates = [
-            Candidate(
-                record_id=str(row.BibliographicRecordModel.id),
-                title=row.BibliographicRecordModel.title,
-                author=_first_author(row.BibliographicRecordModel),
-                score=round(
-                    min(
-                        1.0,
-                        max(0.0, 1.0 - float(row.distance))
-                        + (_LIBRARY_BOOST if row.BibliographicRecordModel.id in held else 0.0),
-                    ),
-                    4,
-                ),
-            )
-            for row in result
-        ]
-        if boosting:
-            # Re-rank by the boosted score and trim the widened pool to `limit`.
-            candidates.sort(key=lambda c: c.score, reverse=True)
-            candidates = candidates[:limit]
-        return CandidateBatch(liked_books=liked_books, candidates=tuple(candidates))
+        return CandidateBatch(liked_books=liked_books, candidates=candidates)
 
-    async def retrieve_cold_start(self, descriptor: str, *, limit: int) -> CandidateBatch:
+    async def retrieve_cold_start(
+        self,
+        user_id: str,
+        descriptor: str,
+        *,
+        limit: int,
+        feedback: WeightedSignals | None = None,
+    ) -> CandidateBatch:
         embedder = self._embedder  # local: keep the None-narrowing across the await
         if embedder is None or not descriptor.strip():
             return CandidateBatch(liked_books=(), candidates=())
@@ -399,25 +403,62 @@ class PostgresCandidateRetriever:
         if not vector:
             return CandidateBatch(liked_books=(), candidates=())
 
-        result = await self._nearest(
-            vector,
-            where=(
-                BibliographicRecordModel.embedding.is_not(None),
-                BibliographicRecordModel.audience.in_(default_scope_audiences()),
-                BibliographicRecordModel.literary_form.in_(default_scope_forms()),
-            ),
+        shelf = await self._shelf(UUID(user_id))
+        recommendable = (
+            BibliographicRecordModel.embedding.is_not(None),
+            BibliographicRecordModel.id.not_in(_excluded_ids(shelf, feedback)),
+            BibliographicRecordModel.audience.in_(default_scope_audiences()),
+            BibliographicRecordModel.literary_form.in_(default_scope_forms()),
+        )
+        candidates = await self._distinct_works(
+            lambda size: self._nearest(vector, where=recommendable, limit=size),
+            known=await self._known_works(shelf, feedback),
             limit=limit,
         )
-        candidates = tuple(
-            Candidate(
-                record_id=str(row.BibliographicRecordModel.id),
-                title=row.BibliographicRecordModel.title,
-                author=_first_author(row.BibliographicRecordModel),
-                score=round(max(0.0, 1.0 - float(row.distance)), 4),
-            )
-            for row in result
-        )
         return CandidateBatch(liked_books=(), candidates=candidates)
+
+    async def _distinct_works(
+        self,
+        nearest: Callable[[int], Awaitable[Sequence[_Neighbour]]],
+        *,
+        known: WorkSet,
+        limit: int,
+        boosted_codes: list[str] | None = None,
+    ) -> tuple[Candidate, ...]:
+        """The best record of each of the `limit` nearest works not in `known`."""
+        picked: list[Candidate] = []
+        for size in sorted({min(limit * _POOL_FACTOR, _MAX_POOL), _MAX_POOL}):
+            rows = await nearest(size)
+            held = (
+                await self._held_in(
+                    boosted_codes, [row.BibliographicRecordModel.id for row in rows]
+                )
+                if boosted_codes
+                else frozenset()
+            )
+            scored = [
+                (row.BibliographicRecordModel, _score(row, held=held))
+                for row in rows
+                if _work(row.BibliographicRecordModel) not in known
+            ]
+            scored.sort(key=lambda pair: pair[1], reverse=True)  # stable: ties keep their order
+            picked, seen = [], WorkSet()
+            for record, score in scored:
+                work = _work(record)
+                if work in seen:
+                    continue
+                seen.add(work)
+                picked.append(
+                    Candidate(
+                        record_id=str(record.id),
+                        title=record.title,
+                        author=_first_author(record),
+                        score=score,
+                    )
+                )
+            if len(picked) >= limit or len(rows) < size:
+                break
+        return tuple(picked[:limit])
 
     async def _nearest(
         self, vector: list[float], *, where: Sequence[ColumnElement[bool]], limit: int
@@ -518,26 +559,32 @@ class PostgresCandidateRetriever:
             if row.embedding is not None
         ]
 
-    async def _profile_record_ids(self, user_id: UUID) -> tuple[list[UUID], list[UUID]]:
-        """(everything matched on the shelf, the taste anchors).
+    async def _known_works(
+        self, shelf: Sequence[_ShelfBook], feedback: WeightedSignals | None
+    ) -> WorkSet:
+        """What the reader has on the shelf, matched or not, or has dismissed."""
+        known = WorkSet(Work.of(book.title, book.author) for book in shelf)
+        if feedback is not None and feedback.excluded:
+            dismissed = await self._session.execute(
+                select(BibliographicRecordModel)
+                .where(BibliographicRecordModel.id.in_([UUID(rid) for rid in feedback.excluded]))
+                .options(selectinload(BibliographicRecordModel.contributors))
+            )
+            for record in dismissed.scalars():
+                known.add(_work(record))
+        return known
 
-        Anchors prefer loved books (rating ≥ 4); when none are rated that
-        high, any matched book counts — a fresh import without ratings still
-        gets recommendations. The full matched set is excluded from results
-        either way (never recommend what's already on the shelf).
-        """
-        rows = (
+    async def _shelf(self, user_id: UUID) -> Sequence[_ShelfBook]:
+        """The reader's books, best rated and most recent first."""
+        return (
             await self._session.execute(
                 select(
+                    ShelfEntryModel.title,
+                    ShelfEntryModel.author,
                     ShelfEntryModel.matched_record_id,
                     ShelfEntryModel.rating,
-                    ShelfEntryModel.date_read,
-                    ShelfEntryModel.date_added,
                 )
-                .where(
-                    ShelfEntryModel.user_id == user_id,
-                    ShelfEntryModel.matched_record_id.is_not(None),
-                )
+                .where(ShelfEntryModel.user_id == user_id)
                 .order_by(
                     ShelfEntryModel.rating.desc().nullslast(),
                     ShelfEntryModel.date_read.desc().nullslast(),
@@ -545,10 +592,28 @@ class PostgresCandidateRetriever:
                 )
             )
         ).all()
-        owned = [row.matched_record_id for row in rows]
-        loved = [row.matched_record_id for row in rows if (row.rating or 0) >= 4]
-        anchors = (loved or owned)[:_MAX_PROFILE_BOOKS]
-        return owned, anchors
+
+
+def _taste_anchors(shelf: Sequence[_ShelfBook]) -> list[UUID]:
+    """Loved books (rating ≥ 4); when none is rated that high, any matched book
+    counts, so a fresh import without ratings still gets recommendations."""
+    matched = [book for book in shelf if book.matched_record_id is not None]
+    loved = [book for book in matched if (book.rating or 0) >= 4]
+    return [book.matched_record_id for book in (loved or matched)[:_MAX_PROFILE_BOOKS]]
+
+
+def _excluded_ids(shelf: Sequence[_ShelfBook], feedback: WeightedSignals | None) -> list[UUID]:
+    owned = [book.matched_record_id for book in shelf if book.matched_record_id is not None]
+    return owned + [UUID(rid) for rid in (feedback.excluded if feedback is not None else ())]
+
+
+def _score(row: _Neighbour, *, held: frozenset[UUID]) -> float:
+    boost = _LIBRARY_BOOST if row.BibliographicRecordModel.id in held else 0.0
+    return round(min(1.0, max(0.0, 1.0 - float(row.distance)) + boost), 4)
+
+
+def _work(record: BibliographicRecordModel) -> Work:
+    return Work.of(record.title, _first_author(record), subtitle=record.subtitle)
 
 
 def _weighted_mean(weighted: list[tuple[list[float], float]]) -> list[float]:
