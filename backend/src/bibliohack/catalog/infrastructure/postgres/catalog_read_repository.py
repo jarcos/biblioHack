@@ -10,9 +10,10 @@ layer maps DTOs to Pydantic schemas without ever importing SQLAlchemy.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from sqlalchemy import Double, Select, column, func, select, text, tuple_, values
+from sqlalchemy import Double, Select, String, column, func, select, text, true, tuple_, values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import selectinload
 
@@ -38,6 +39,7 @@ from bibliohack.catalog.domain.literary_profile import (
     default_scope_audiences,
     default_scope_forms,
 )
+from bibliohack.catalog.domain.work import Work
 from bibliohack.catalog.infrastructure.postgres.facet_cube_source import load_facet_cube
 from bibliohack.catalog.infrastructure.postgres.knn_sql import (
     KNN_EF_SEARCH,
@@ -91,6 +93,8 @@ _COVER_URL = "/catalog/covers/{}.webp"
 # CoverModel.status value that means the image is in the store (kept as a
 # literal here to avoid importing the covers domain enum into this read model).
 _COVER_RESOLVED = "resolved"
+# Records read to tell if an ISBN is a collection's. Each can be a disk read.
+_ISBN_HOLDERS = 4
 
 
 _SelectT = TypeVar("_SelectT", bound=Select)  # type: ignore[type-arg]
@@ -244,33 +248,73 @@ class PostgresCatalogReadRepository:
     async def _covers_by_record(self, record_ids: Sequence[object]) -> dict[object, CoverView]:
         """One CoverView per record, joined via ISBN (records → isbns → covers).
 
-        Prefers a `resolved` cover when a record has several ISBNs; returns the
-        status/source even when not resolved, so the frontend can show the
-        right placeholder state rather than nothing.
+        A record of a collection lists two ISBNs, its own and the collection's,
+        and the cover of the second is that of some other volume: it is left out.
+        Of the rest, a `resolved` cover goes first. The status/source are returned
+        even when not resolved, so the frontend can show the right placeholder
+        state rather than nothing.
         """
         if not record_ids:
             return {}
         stmt = (
             select(
                 IsbnModel.record_id,
+                IsbnModel.isbn,
+                BibliographicRecordModel.title,
                 CoverModel.status,
                 CoverModel.source,
                 CoverModel.sha256,
             )
-            .join(CoverModel, CoverModel.isbn_13 == IsbnModel.isbn)
+            .join(BibliographicRecordModel, BibliographicRecordModel.id == IsbnModel.record_id)
+            .outerjoin(CoverModel, CoverModel.isbn_13 == IsbnModel.isbn)
             .where(IsbnModel.record_id.in_(record_ids))
-            .distinct(IsbnModel.record_id)
             .order_by(
                 IsbnModel.record_id,
-                (CoverModel.status == _COVER_RESOLVED).desc(),
-                CoverModel.isbn_13,
+                (CoverModel.status == _COVER_RESOLVED).desc().nullslast(),
+                IsbnModel.isbn,
             )
         )
+        rows = (await self._session.execute(stmt)).all()
+        isbns_of = Counter(row.record_id for row in rows)
+        titles = await self._titles_sharing(
+            {r.isbn for r in rows if isbns_of[r.record_id] > 1 and r.status == _COVER_RESOLVED}
+        )
         out: dict[object, CoverView] = {}
-        for record_id, cstatus, source, sha256 in (await self._session.execute(stmt)).all():
-            url = _COVER_URL.format(sha256) if cstatus == _COVER_RESOLVED and sha256 else None
-            out[record_id] = CoverView(status=cstatus, source=source, url=url)
+        for row in rows:
+            if row.record_id in out or row.status is None:
+                continue
+            if titles.get(row.isbn, set()) - {Work.of(row.title).title}:
+                continue  # the collection's
+            resolved = row.status == _COVER_RESOLVED and row.sha256
+            out[row.record_id] = CoverView(
+                status=row.status,
+                source=row.source,
+                url=_COVER_URL.format(row.sha256) if resolved else None,
+            )
         return out
+
+    async def _titles_sharing(self, isbns: set[str]) -> dict[str, set[str]]:
+        """The titles, as `Work` reads them, of a few of the records with each ISBN."""
+        if not isbns:
+            return {}
+        asked = values(column("isbn", String), name="asked").data([(i,) for i in sorted(isbns)])
+        holders = (
+            select(IsbnModel.record_id)
+            .where(IsbnModel.isbn == asked.c.isbn)
+            .order_by(IsbnModel.record_id)
+            .limit(_ISBN_HOLDERS)
+            .lateral("holders")
+        )
+        stmt = (
+            select(asked.c.isbn, BibliographicRecordModel.title)
+            .select_from(asked)
+            .join(holders, true())
+            .join(BibliographicRecordModel, BibliographicRecordModel.id == holders.c.record_id)
+        )
+        titles: dict[str, set[str]] = {}
+        for isbn, title in (await self._session.execute(stmt)).all():
+            titles.setdefault(isbn, set()).add(Work.of(title).title)
+        return titles
 
     async def search(
         self,

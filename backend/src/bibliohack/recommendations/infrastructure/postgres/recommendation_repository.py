@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections import Counter
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -80,6 +81,10 @@ _LIBRARY_BOOST = 0.05
 _POOL_FACTOR = 5
 _MAX_POOL = 200
 
+# A reader of one author's books gets that author at the top of the whole ranking:
+# the first list of 2027-01-01 was twelve books by Asimov.
+_MAX_PER_AUTHOR = 2
+
 # «Only nearby» walks the index past everything the followed libraries don't
 # hold, and pgvector gives up after 20,000 records. Measured on the NAS on
 # 2027-01-01 against the exact answer, in libraries with 100 to 1,000 books to
@@ -113,7 +118,7 @@ _EXCLUDING_SIGNALS = frozenset(
 _EMPTY_FEEDBACK_HASH = ""
 # Part of the cache key: change it when the engine would give another list for
 # the same shelf, so the stored ones are not served.
-_ENGINE_VERSION = b"works\n"
+_ENGINE_VERSION = b"works, 2 per author\n"
 
 
 class PostgresRecommendationRepository:
@@ -425,7 +430,8 @@ class PostgresCandidateRetriever:
         limit: int,
         boosted_codes: list[str] | None = None,
     ) -> tuple[Candidate, ...]:
-        """The best record of each of the `limit` nearest works not in `known`."""
+        """The best record of each of the `limit` nearest works not in `known`, at most
+        `_MAX_PER_AUTHOR` of an author. Fewer when the pool doesn't hold that many."""
         picked: list[Candidate] = []
         for size in sorted({min(limit * _POOL_FACTOR, _MAX_POOL), _MAX_POOL}):
             rows = await nearest(size)
@@ -443,11 +449,14 @@ class PostgresCandidateRetriever:
             ]
             scored.sort(key=lambda pair: pair[1], reverse=True)  # stable: ties keep their order
             picked, seen = [], WorkSet()
+            by_author: Counter[frozenset[str]] = Counter()
             for record, score in scored:
                 work = _work(record)
-                if work in seen:
+                if work in seen or by_author[work.names] >= _MAX_PER_AUTHOR:
                     continue
                 seen.add(work)
+                if work.names:
+                    by_author[work.names] += 1
                 picked.append(
                     Candidate(
                         record_id=str(record.id),

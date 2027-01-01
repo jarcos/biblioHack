@@ -9,6 +9,7 @@ LLMs garble UUIDs but can count.
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 import httpx
@@ -20,9 +21,13 @@ if TYPE_CHECKING:
     from bibliohack.recommendations.application.ports import Candidate
 
 _SYSTEM_PROMPT = (
-    "Eres una bibliotecaria andaluza con muy buen ojo. Para cada libro candidato, "
-    "escribe UNA sola frase en español (máx. 25 palabras) explicando por qué le "
-    "puede gustar a esta persona dado lo que ha leído. Responde SOLO con un objeto "
+    "Eres una bibliotecaria andaluza con muy buen ojo. Recomiendas libros a una "
+    "persona y le hablas de tú. Para cada candidato escribe UNA sola frase, en "
+    "español natural y correcto (máx. 25 palabras), que diga de qué va o qué tiene "
+    "de especial. Si se parece de verdad a uno de los libros que le han gustado, "
+    "puedes nombrarlo y decir en qué; si no, no fuerces la comparación. No inventes: "
+    "si no conoces el libro, di solo lo que se deduce del título y del autor. No "
+    "empieces por el título ni repitas la misma fórmula. Responde SOLO con un objeto "
     'JSON: las claves son los números de candidato como cadenas ("1", "2", …) y '
     "los valores la frase. Sin texto adicional."
 )
@@ -45,6 +50,10 @@ class OpenRouterRationaleWriter:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
         self._transport = transport  # injectable for tests
+
+    @property
+    def model(self) -> str:
+        return self._model
 
     async def write(
         self, *, liked_books: Sequence[str], candidates: Sequence[Candidate]
@@ -83,9 +92,10 @@ class OpenRouterRationaleWriter:
 
     @staticmethod
     def _build_prompt(liked_books: Sequence[str], candidates: Sequence[Candidate]) -> str:
-        liked = "\n".join(f"- {book}" for book in liked_books[:15])
+        liked = "\n".join(f"- {_printed_title(book)}" for book in liked_books[:15])
         numbered = "\n".join(
-            f"{index}. {candidate.title}" + (f" — {candidate.author}" if candidate.author else "")
+            f"{index}. {_printed_title(candidate.title)}"
+            + (f" — {candidate.author}" if candidate.author else "")
             for index, candidate in enumerate(candidates, start=1)
         )
         return f"Libros que le han gustado:\n{liked}\n\nCandidatos:\n{numbered}"
@@ -105,6 +115,11 @@ class OpenRouterRationaleWriter:
             if isinstance(value, str) and value.strip():
                 rationales[candidate.record_id] = value.strip()
         return rationales
+
+
+def _printed_title(book: str) -> str:
+    """«Fundación / Isaac Asimov ; [traducción…]. — Asimov, Isaac» → «Fundación — Asimov, Isaac»."""
+    return re.sub(r" / .*?(?= — |$)", "", book)
 
 
 class NullRationaleWriter:

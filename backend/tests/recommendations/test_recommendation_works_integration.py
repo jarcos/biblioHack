@@ -50,7 +50,7 @@ async def _book(session: AsyncSession, titn: int, title: str, author: str, nearn
         parsed=ParsedRecord(
             titn=titn,
             title=title,
-            authors=(author,),
+            authors=(author,) if author else (),
             isbns=(),
             record_type="a",
             bibliographic_level="m",
@@ -174,3 +174,23 @@ async def test_the_first_list_of_a_new_reader_leaves_out_shelf_and_dismissed(
 
     assert [c.record_id for c in batch.candidates] == [first]
     assert read not in [c.record_id for c in batch.candidates]
+
+
+async def test_an_author_takes_two_places_at_most(session: AsyncSession) -> None:
+    anchor = await _book(session, 1, "El anclado.", "Autora, Una", 1.0)
+    nemesis = await _book(session, 2, "Némesis.", "Asimov, Isaac (1920-1992)", 0.9)
+    azazel = await _book(session, 3, "Azazel.", "Asimov, Isaac.", 0.88)
+    await _book(session, 4, "Anochecer.", "Asimov, Isaac (1920-1992)", 0.86)
+    ubik = await _book(session, 5, "Ubik.", "Dick, Philip K.", 0.7)
+    user_id = await _seed_reader_with_shelf(session, [UUID(anchor)])
+    assert await _recommended(session, user_id) == [nemesis, azazel, ubik]
+
+
+async def test_books_without_an_author_are_not_taken_for_one(session: AsyncSession) -> None:
+    anchor = await _book(session, 1, "El anclado.", "Autora, Una", 1.0)
+    anonymous = [
+        await _book(session, titn, title, "", 1 - titn / 20)
+        for titn, title in ((2, "Cantar."), (3, "Lazarillo."), (4, "Romancero."))
+    ]
+    user_id = await _seed_reader_with_shelf(session, [UUID(anchor)])
+    assert await _recommended(session, user_id) == anonymous

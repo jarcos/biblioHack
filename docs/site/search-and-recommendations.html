@@ -231,8 +231,10 @@ has coordinates (571 of 573, geocoded with Nominatim).</p>
    one work if they share the title and a surname (<code>catalog/domain/work.py</code>). Shelf books
    are compared by what the reader's export says, so those without a match in the
    catalogue are left out too. A list of 12 reads 60 records, and 200 if they
-   aren't enough.</li>
-<li><strong>Reasons</strong>: the LLM writes why each one fits. If it fails, they go without text.</li>
+   aren't enough. An author has two places at most, so a list can be shorter.</li>
+<li><strong>Reasons</strong>: an LLM writes why each one fits, one call per new list, with a cheap paid
+   model (<code>RECOMMENDATION_RATIONALE_MODEL</code>, about $0.0005). If it fails, they go without
+   text.</li>
 </ol>
 <p>The result is cached under a key made of the shelf, the libraries and the feedback,
 so any change produces a new list.</p>

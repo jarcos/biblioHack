@@ -123,8 +123,10 @@ The badge answers «can I borrow this near me?»:
    one work if they share the title and a surname (`catalog/domain/work.py`). Shelf books
    are compared by what the reader's export says, so those without a match in the
    catalogue are left out too. A list of 12 reads 60 records, and 200 if they
-   aren't enough.
-3. **Reasons**: the LLM writes why each one fits. If it fails, they go without text.
+   aren't enough. An author has two places at most, so a list can be shorter.
+3. **Reasons**: an LLM writes why each one fits, one call per new list, with a cheap paid
+   model (`RECOMMENDATION_RATIONALE_MODEL`, about $0.0005). If it fails, they go without
+   text.
 
 The result is cached under a key made of the shelf, the libraries and the feedback,
 so any change produces a new list.

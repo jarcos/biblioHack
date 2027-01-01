@@ -47,7 +47,7 @@ is <code>timescale/timescaledb-ha:pg16</code>. The exact columns are in each con
 <tr>
 <td><code>contributors</code>, <code>isbns</code>, <code>subjects</code></td>
 <td>Value of a record</td>
-<td><code>authors_text</code> on the record is a copy for search</td>
+<td><code>authors_text</code> on the record is a copy for search. <code>isbns</code> is also indexed by ISBN, to find who shares one</td>
 </tr>
 <tr>
 <td><code>record_relevance</code></td>
@@ -232,7 +232,7 @@ is <code>timescale/timescaledb-ha:pg16</code>. The exact columns are in each con
 </ul>
 <h2 id="migrations">Migrations</h2>
 <p>Alembic revisions are in <code>backend/alembic/versions</code>, one per schema change. The
-current head is <code>20270101_0030</code>.</p>
+current head is <code>20270101_0031</code>.</p>
 <ul>
 <li><strong>Blocking</strong> revisions run inside the deploy job.</li>
 <li><strong>Online</strong> revisions (<code>ONLINE = True</code>) only build or drop indexes

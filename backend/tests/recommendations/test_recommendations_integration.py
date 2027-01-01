@@ -119,7 +119,7 @@ async def _seed_record(
         parsed=ParsedRecord(
             titn=titn,
             title=title,
-            authors=(f"Autora {titn},",),
+            authors=(f"Autora {'x' * titn},",),  # one each: an author has two places at most
             isbns=(),
             record_type="a",
             bibliographic_level="m",
@@ -427,7 +427,7 @@ async def test_cold_start_ranks_by_distance_and_then_by_titn(session: AsyncSessi
     )
 
     assert [c.record_id for c in batch.candidates] == [str(twin_a), str(twin_b), str(far)]
-    assert batch.candidates[0].author == "Autora 2,"
+    assert batch.candidates[0].author == "Autora xx,"
 
 
 async def test_nearby_only_returns_what_the_followed_libraries_hold(session: AsyncSession) -> None:

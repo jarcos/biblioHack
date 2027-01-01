@@ -19,6 +19,9 @@ from bibliohack.interfaces.http.dependencies import (
     get_embedder,
     get_query_rewriter,
 )
+from bibliohack.recommendations.infrastructure.llm.openrouter_rationales import (
+    OpenRouterRationaleWriter,
+)
 from bibliohack.recommendations.interfaces.http.dependencies import (
     get_cold_start_classifier,
     get_rationale_writer,
@@ -80,6 +83,9 @@ def test_awake_with_a_key_semantic_search_has_its_collaborators() -> None:
 
     assert get_embedder(settings) is not None
     assert not isinstance(get_query_rewriter(settings), NullQueryRewriter)
+    writer = get_rationale_writer(settings)
+    assert isinstance(writer, OpenRouterRationaleWriter)
+    assert writer.model == settings.recommendation_rationale_model
 
 
 def test_semantic_search_disabled_calls_no_paid_service() -> None:

@@ -124,6 +124,8 @@ Covers are resolved by a job, never while reading the OPAC or serving a page.
 
 - Sources in order: Open Library, then Google Books. If neither has it, the web
   draws a typographic cover.
+- A volume of a collection lists two ISBNs, its own and the collection's. The cover of
+  an ISBN that other titles also have is not shown on those records.
 - Images are converted to WebP and named by their SHA-256, so equal covers are
   stored once and the address can be cached for ever.
 - They live in a folder shared with the API, which mounts it read-only. Another

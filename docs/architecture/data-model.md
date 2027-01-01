@@ -15,7 +15,7 @@ is `timescale/timescaledb-ha:pg16`. The exact columns are in each context's
 | Table | One row per | Notes |
 | --- | --- | --- |
 | `bibliographic_records` | Book | `titn` is the OPAC's permanent id. Holds `audience`, `literary_form`, `genre`, the `embedding` and the generated `fts` column |
-| `contributors`, `isbns`, `subjects` | Value of a record | `authors_text` on the record is a copy for search |
+| `contributors`, `isbns`, `subjects` | Value of a record | `authors_text` on the record is a copy for search. `isbns` is also indexed by ISBN, to find who shares one |
 | `record_relevance` | Record | `score` in [0,1] and its `components`. Apart from the record so the nightly rewrite doesn't touch the record's indexes |
 | `canon_seed` | Classic worth having | From Wikidata and award lists, with its match and its state in the OPAC |
 | `covers` | ISBN | Metadata and provenance; the image itself is a file |
@@ -88,7 +88,7 @@ Each one comes from an [incident](../operations/incidents.md) or a measurement.
 ## Migrations
 
 Alembic revisions are in `backend/alembic/versions`, one per schema change. The
-current head is `20270101_0030`.
+current head is `20270101_0031`.
 
 - **Blocking** revisions run inside the deploy job.
 - **Online** revisions (`ONLINE = True`) only build or drop indexes

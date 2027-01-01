@@ -16,7 +16,7 @@ planned milestones up to the full crawl are done.
 | Records | 1,715,518 (2027-01-01) |
 | With embedding | about 900,000, 52 % (2026-12-31), 500 more a day |
 | Libraries with coordinates | 571 of 573 |
-| Database schema | `20270101_0030` |
+| Database schema | `20270101_0031` |
 
 ## Next
 

@@ -232,7 +232,7 @@ def _cold_start_cache_key(raw_shelf: Sequence[str], feedback_hash: str) -> str:
     book), so a cold-start batch refreshes when the shelf does. 64-char hex,
     same column width as the taste fingerprint.
     """
-    digest = hashlib.sha256(b"coldstart-works\n")
+    digest = hashlib.sha256(b"coldstart, 2 per author\n")
     for title in raw_shelf:
         digest.update(f"{title}\n".encode())
     digest.update(f"|fb={feedback_hash}|".encode())

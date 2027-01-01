@@ -240,6 +240,9 @@ class IsbnModel(Base):
 
     record: Mapped[BibliographicRecordModel] = relationship(back_populates="isbns")
 
+    # Who else has this ISBN (migration 0031).
+    __table_args__ = (Index("ix_isbns_isbn_record", "isbn", "record_id"),)
+
 
 class ScrapeTaskModel(Base):
     """State table for the discovery / refresh loop. See docs/architecture/catalogue-ingest.md."""

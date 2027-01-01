@@ -87,7 +87,7 @@ def get_rationale_writer(
         return NullRationaleWriter()
     return OpenRouterRationaleWriter(
         api_key=settings.openrouter_api_key,
-        model=settings.openrouter_model,
+        model=settings.recommendation_rationale_model,
         base_url=settings.openrouter_base_url,
     )
 

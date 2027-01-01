@@ -49,6 +49,27 @@ async def test_maps_numbered_answers_back_to_record_ids() -> None:
     assert "Nada" in body["messages"][1]["content"]
 
 
+async def test_the_model_reads_titles_without_the_statement_of_responsibility() -> None:
+    prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        prompts.append(json.loads(request.content)["messages"][1]["content"])
+        return _completion("{}")
+
+    foundation = Candidate(
+        record_id="rec-1",
+        title="Fundación / Isaac Asimov ; [traducción, Pilar Giralt].",
+        author="Asimov, Isaac (1920-1992)",
+        score=0.9,
+    )
+    await _writer(httpx.MockTransport(handler)).write(
+        liked_books=("Azazel / Isaac Asimov. — Asimov, Isaac",), candidates=(foundation,)
+    )
+
+    assert "1. Fundación — Asimov, Isaac (1920-1992)" in prompts[0]
+    assert "- Azazel — Asimov, Isaac\n" in prompts[0]
+
+
 async def test_tolerates_fenced_json_and_partial_answers() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         return _completion('Aquí tienes:\n```json\n{"2": "Coral y mordaz.", "9": "??"}\n```')
