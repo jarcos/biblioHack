@@ -18,12 +18,13 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable
     from uuid import UUID
 
 from bibliohack.catalog.infrastructure.absysnet.parser import ParsedRecord
@@ -43,6 +44,7 @@ from bibliohack.reading_history.infrastructure.postgres.shelf_repository import 
 )
 from bibliohack.recommendations.domain.feedback import FeedbackSignal
 from bibliohack.recommendations.domain.recommendation import Recommendation
+from bibliohack.recommendations.infrastructure.postgres import recommendation_repository
 from bibliohack.recommendations.infrastructure.postgres.recommendation_repository import (
     PostgresCandidateRetriever,
     PostgresFeedbackStore,
@@ -318,3 +320,169 @@ async def test_repository_cache_round_trip_is_keyed_and_per_user(session: AsyncS
     # replace drops the old batch wholesale.
     await repo.replace(user_id, "fp-3", ())
     assert await repo.get_cached(user_id, "fp-2") is None
+
+
+# ── The nearest-neighbour step ─────────────────────────────────
+
+
+_HALF_INDEX = "ix_bibrec_embedding_hnsw_half"
+
+
+class _Embedder:
+    """Points every descriptor at axis 0."""
+
+    def embed_query(self, text: str) -> list[float]:
+        return _vector(a0=1.0)
+
+
+async def _hold(session: AsyncSession, record_id: UUID, branch: str) -> None:
+    await session.execute(
+        text("INSERT INTO branches (code, name) VALUES (:b, 'Biblioteca') ON CONFLICT DO NOTHING"),
+        {"b": branch},
+    )
+    await session.execute(
+        text("INSERT INTO copies (id, record_id, branch_code) VALUES (gen_random_uuid(), :r, :b)"),
+        {"r": record_id, "b": branch},
+    )
+
+
+async def _knn_plans(session: AsyncSession, run: Awaitable[object]) -> list[str]:
+    """Await `run`; return the plan of each statement that measured `<=>`.
+
+    Three rows would always be seq-scanned and sorted. Pricing both out asks
+    whether the index *can* serve the statement.
+    """
+    captured: list[tuple[str, tuple[object, ...]]] = []
+
+    def _grab(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        parameters: tuple[object, ...],
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        if "<=>" in statement:
+            captured.append((statement, parameters))
+
+    event.listen(Engine, "before_cursor_execute", _grab)
+    try:
+        await run
+    finally:
+        event.remove(Engine, "before_cursor_execute", _grab)
+    conn = await session.connection()
+    for guc in ("enable_seqscan", "enable_sort", "enable_incremental_sort"):
+        await conn.exec_driver_sql(f"SET LOCAL {guc} = off")
+    return [
+        "\n".join(row[0] for row in await conn.exec_driver_sql("EXPLAIN " + sql, params))
+        for sql, params in captured
+    ]
+
+
+@pytest.mark.parametrize("nearby_only", [False, True])
+async def test_the_taste_ranking_is_served_by_the_hnsw_index(
+    session: AsyncSession, nearby_only: bool
+) -> None:
+    """2027-01-01: ordering by (distance, titn) made Postgres read every vector,
+    over the API's 30 s limit, so a new list of recommendations failed."""
+    anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
+    near = await _seed_record(session, 2, "El cercano", _vector(a0=0.9, a1=0.1))
+    await _hold(session, near, "HU01")
+    user_id = await _seed_reader_with_shelf(session, [anchor])
+
+    plans = await _knn_plans(
+        session,
+        PostgresCandidateRetriever(session).retrieve(
+            user_id, limit=1, followed_branch_codes=["HU01"], nearby_only=nearby_only
+        ),
+    )
+
+    assert len(plans) == 1
+    assert _HALF_INDEX in plans[0], plans[0]
+
+
+async def test_the_cold_start_ranking_is_served_by_the_hnsw_index(session: AsyncSession) -> None:
+    await _seed_record(session, 1, "El cercano", _vector(a0=0.9, a1=0.1))
+
+    plans = await _knn_plans(
+        session,
+        PostgresCandidateRetriever(session, embedder=_Embedder()).retrieve_cold_start(
+            "novela", limit=1
+        ),
+    )
+
+    assert len(plans) == 1
+    assert _HALF_INDEX in plans[0], plans[0]
+
+
+async def test_cold_start_ranks_by_distance_and_then_by_titn(session: AsyncSession) -> None:
+    far = await _seed_record(session, 1, "El lejano", _vector(a5=1.0))
+    twin_b = await _seed_record(session, 3, "Gemelo B", _vector(a0=0.9, a1=0.1))
+    twin_a = await _seed_record(session, 2, "Gemelo A", _vector(a0=0.9, a1=0.1))
+
+    batch = await PostgresCandidateRetriever(session, embedder=_Embedder()).retrieve_cold_start(
+        "novela", limit=10
+    )
+
+    assert [c.record_id for c in batch.candidates] == [str(twin_a), str(twin_b), str(far)]
+    assert batch.candidates[0].author == "Autora 2,"
+
+
+async def test_nearby_only_returns_what_the_followed_libraries_hold(session: AsyncSession) -> None:
+    anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
+    await _seed_record(session, 2, "De nadie", _vector(a0=0.95, a1=0.05))
+    here = await _seed_record(session, 3, "El de aquí", _vector(a0=0.9, a1=0.1))
+    elsewhere = await _seed_record(session, 4, "El de allí", _vector(a0=0.9, a1=0.2))
+    await _hold(session, here, "HU01")
+    await _hold(session, elsewhere, "SE01")
+    user_id = await _seed_reader_with_shelf(session, [anchor])
+
+    batch = await PostgresCandidateRetriever(session).retrieve(
+        user_id, limit=10, followed_branch_codes=["HU01"], nearby_only=True
+    )
+
+    assert [c.record_id for c in batch.candidates] == [str(here)]
+    assert batch.candidates[0].score <= 1.0
+
+
+async def test_a_followed_library_lifts_a_record_over_a_slightly_closer_one(
+    session: AsyncSession,
+) -> None:
+    anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
+    closer = await _seed_record(session, 2, "Más afín", _vector(a0=0.8, a1=0.6))
+    held = await _seed_record(session, 3, "En tu biblioteca", _vector(a0=0.78, a1=0.6258))
+    await _hold(session, held, "HU01")
+    user_id = await _seed_reader_with_shelf(session, [anchor])
+
+    async def top(codes: list[str] | None) -> str:
+        batch = await PostgresCandidateRetriever(session).retrieve(
+            user_id, limit=1, followed_branch_codes=codes
+        )
+        return batch.candidates[0].record_id
+
+    assert await top(None) == str(closer)
+    assert await top(["HU01"]) == str(held)
+
+
+async def test_nearby_only_finds_the_few_books_of_a_tiny_library(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index walk gives up after a number of records. What a library of a
+    hundred books holds may all lie beyond it; then those books are ranked
+    directly. Here the walk gives up at once."""
+    monkeypatch.setattr(recommendation_repository, "KNN_EF_SEARCH", 1)
+    monkeypatch.setattr(recommendation_repository, "_NEARBY_SCAN_TUPLES", 1)
+    anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
+    for titn in range(2, 30):
+        await _seed_record(session, titn, f"Ajeno {titn}", _vector(a0=1.0, a1=titn / 100))
+    here = await _seed_record(session, 40, "El de aquí", _vector(a5=1.0))
+    await _hold(session, here, "HU01")
+    user_id = await _seed_reader_with_shelf(session, [anchor])
+    for guc in ("enable_seqscan", "enable_sort"):
+        await session.execute(text(f"SET LOCAL {guc} = off"))
+
+    batch = await PostgresCandidateRetriever(session).retrieve(
+        user_id, limit=5, followed_branch_codes=["HU01"], nearby_only=True
+    )
+
+    assert [c.record_id for c in batch.candidates] == [str(here)]

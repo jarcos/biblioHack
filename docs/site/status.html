@@ -57,9 +57,12 @@ planned milestones up to the full crawl are done.</p>
 </table>
 <h2 id="next">Next</h2>
 <ol>
-<li><strong>Recommendations read every vector.</strong> Their two queries order by distance and then
-   <code>titn</code>, which the vector index can't serve: the plan is a scan of the whole table. Give
-   them the shape that «más como este» has, and measure it.</li>
+<li><strong>Keyword search is slow the first time</strong>: 0.5–4 s for a new word, 15 s for a very
+   common one, against 0.02–0.5 s when repeated. To break ties by relevance it reads
+   <code>record_relevance</code> from disk, one record at a time, and a common word also reads
+   <code>ix_bibliographic_records_scope</code>. Proposed: an index on <code>record_relevance</code> that
+   includes the score, and loading it, the text index and the scope index with
+   <code>ops prewarm</code>.</li>
 <li><strong>Publish chat and recommendations P2–P4.</strong> Developed apart, not on <code>main</code>. Before
    that: review the new <code>/privacy</code> text, choose a paid model for the chat, and try it with
    a real model. It brings migrations <code>0030</code> and <code>0031</code>, so the crawler must be rebuilt.

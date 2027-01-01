@@ -20,14 +20,18 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import selectinload, undefer
 
 from bibliohack.catalog.domain.literary_profile import (
     default_scope_audiences,
     default_scope_forms,
 )
-from bibliohack.catalog.infrastructure.postgres.knn_sql import cosine_distance_to
+from bibliohack.catalog.infrastructure.postgres.knn_sql import (
+    KNN_EF_SEARCH,
+    cosine_distance_to,
+    prepare_index_walk,
+)
 from bibliohack.catalog.infrastructure.postgres.models import BibliographicRecordModel
 from bibliohack.holdings.infrastructure.postgres.models import CopyModel
 from bibliohack.reading_history.infrastructure.postgres.models import ShelfEntryModel
@@ -47,7 +51,9 @@ from bibliohack.recommendations.infrastructure.postgres.models import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from sqlalchemy import Row, Select
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
 
     from bibliohack.catalog.application.ports import Embedder
 
@@ -62,6 +68,19 @@ _MAX_PROFILE_BOOKS = 50
 _LIBRARY_BOOST = 0.05
 _POOL_FACTOR = 5
 _MAX_POOL = 200
+
+# «Only nearby» walks the index past everything the followed libraries don't
+# hold, and pgvector gives up after 20,000 records. Measured on the NAS on
+# 2027-01-01 against the exact answer, in libraries with 100 to 1,000 books to
+# recommend: a walk of 100,000 found 5 to 11 of the 12 nearest; one of 400,000,
+# 11 or 12, in 1 to 5 s. Larger libraries fill the page long before that.
+# The ids held are hashed once; those of the largest library (230,000 copies)
+# don't fit in the default 4 MB.
+_NEARBY_SCAN_TUPLES = 400_000
+_NEARBY_WALK_SETTINGS = (
+    "SET LOCAL hnsw.scan_mem_multiplier = 2",
+    "SET LOCAL work_mem = '64MB'",
+)
 
 # Feedback → centroid weights (chat-recs P1, §4). Constants, not settings: tune
 # them from impressions→reads data, never by intuition. `not_interested` carries
@@ -320,46 +339,27 @@ class PostgresCandidateRetriever:
         if feedback is not None and feedback.excluded:
             excluded_ids += [UUID(rid) for rid in feedback.excluded]
 
-        distance = cosine_distance_to(centroid)
-        # "Held in a followed branch?" — a correlated EXISTS, present only when
-        # the caller passed branches (drives the L4 boost / nearby-only filter).
         codes = followed_branch_codes or None
-        held_expr = (
-            select(CopyModel.id)
-            .where(
-                CopyModel.record_id == BibliographicRecordModel.id,
-                CopyModel.is_active.is_(True),
-                CopyModel.branch_code.in_(codes),
-            )
-            .exists()
-            if codes
-            else None
+        recommendable = (
+            BibliographicRecordModel.embedding.is_not(None),
+            BibliographicRecordModel.id.not_in(excluded_ids),
+            BibliographicRecordModel.audience.in_(default_scope_audiences()),
+            BibliographicRecordModel.literary_form.in_(default_scope_forms()),
         )
+        if codes and nearby_only:
+            result = await self._nearest_held_in(codes, centroid, where=recommendable, limit=limit)
+        else:
+            # Boost mode: widen the pool so nearby titles a bit further down
+            # the taste ranking can still surface after the bump.
+            fetch_n = min(limit * _POOL_FACTOR, _MAX_POOL) if codes else limit
+            result = await self._nearest(centroid, where=recommendable, limit=fetch_n)
 
-        stmt = select(BibliographicRecordModel, distance.label("distance"))
-        fetch_n = limit
-        if held_expr is not None:
-            stmt = stmt.add_columns(held_expr.label("held"))
-            if nearby_only:
-                stmt = stmt.where(held_expr)  # hard filter to borrowable-nearby
-            else:
-                # Boost mode: widen the pool so nearby titles a bit further down
-                # the taste ranking can still surface after the bump.
-                fetch_n = min(limit * _POOL_FACTOR, _MAX_POOL)
-        stmt = (
-            stmt.where(
-                BibliographicRecordModel.embedding.is_not(None),
-                BibliographicRecordModel.id.not_in(excluded_ids),
-                BibliographicRecordModel.audience.in_(default_scope_audiences()),
-                BibliographicRecordModel.literary_form.in_(default_scope_forms()),
-            )
-            .options(selectinload(BibliographicRecordModel.contributors))
-            .order_by(distance.asc(), BibliographicRecordModel.titn.asc())
-            .limit(fetch_n)
+        boosting = codes is not None and not nearby_only
+        held = (
+            await self._held_in(codes, [row.BibliographicRecordModel.id for row in result])
+            if codes and boosting
+            else frozenset()
         )
-        result = (await self._session.execute(stmt)).all()
-
-        boosting = held_expr is not None and not nearby_only
         candidates = [
             Candidate(
                 record_id=str(row.BibliographicRecordModel.id),
@@ -369,7 +369,7 @@ class PostgresCandidateRetriever:
                     min(
                         1.0,
                         max(0.0, 1.0 - float(row.distance))
-                        + (_LIBRARY_BOOST if boosting and bool(row.held) else 0.0),
+                        + (_LIBRARY_BOOST if row.BibliographicRecordModel.id in held else 0.0),
                     ),
                     4,
                 ),
@@ -399,19 +399,15 @@ class PostgresCandidateRetriever:
         if not vector:
             return CandidateBatch(liked_books=(), candidates=())
 
-        distance = cosine_distance_to(vector)
-        stmt = (
-            select(BibliographicRecordModel, distance.label("distance"))
-            .where(
+        result = await self._nearest(
+            vector,
+            where=(
                 BibliographicRecordModel.embedding.is_not(None),
                 BibliographicRecordModel.audience.in_(default_scope_audiences()),
                 BibliographicRecordModel.literary_form.in_(default_scope_forms()),
-            )
-            .options(selectinload(BibliographicRecordModel.contributors))
-            .order_by(distance.asc(), BibliographicRecordModel.titn.asc())
-            .limit(limit)
+            ),
+            limit=limit,
         )
-        result = (await self._session.execute(stmt)).all()
         candidates = tuple(
             Candidate(
                 record_id=str(row.BibliographicRecordModel.id),
@@ -422,6 +418,78 @@ class PostgresCandidateRetriever:
             for row in result
         )
         return CandidateBatch(liked_books=(), candidates=candidates)
+
+    async def _nearest(
+        self, vector: list[float], *, where: Sequence[ColumnElement[bool]], limit: int
+    ) -> Sequence[Row[tuple[BibliographicRecordModel, float]]]:
+        """The `limit` records nearest to `vector`, by a walk of the HNSW index.
+
+        The inner ORDER BY must be the distance and nothing else, or Postgres
+        reads and sorts every vector (over 30 s, the API's limit, until
+        2027-01-01). The titn tie-break is applied outside.
+        """
+        await prepare_index_walk(self._session, ef_search=KNN_EF_SEARCH)
+        distance = cosine_distance_to(vector)
+        nearest = (
+            select(BibliographicRecordModel.id, distance.label("distance"))
+            .where(*where)
+            .order_by(distance.asc())
+            .limit(limit)
+        )
+        return await self._records_of(nearest)
+
+    async def _nearest_held_in(
+        self,
+        codes: list[str],
+        vector: list[float],
+        *,
+        where: Sequence[ColumnElement[bool]],
+        limit: int,
+    ) -> Sequence[Row[tuple[BibliographicRecordModel, float]]]:
+        """The nearest records with an active copy in one of `codes`."""
+        held = select(CopyModel.record_id).where(
+            CopyModel.is_active.is_(True), CopyModel.branch_code.in_(codes)
+        )
+        for setting in _NEARBY_WALK_SETTINGS:
+            await self._session.execute(text(setting))
+        await self._session.execute(text(f"SET LOCAL hnsw.max_scan_tuples = {_NEARBY_SCAN_TUPLES}"))
+        is_held = BibliographicRecordModel.id.in_(held)
+        # `IS true` keeps Postgres from turning the IN into a join that probes
+        # `copies` once per record walked (6-9 s cold for a mid-sized library):
+        # it reads the ids held once and looks them up in memory.
+        found = await self._nearest(vector, where=(*where, is_held.is_(True)), limit=limit)
+        if len(found) == limit:
+            return found
+        # The walk gave up, so these libraries hold little: rank all of it.
+        distance = cosine_distance_to(vector)
+        return await self._records_of(
+            select(BibliographicRecordModel.id, distance.label("distance"))
+            .where(*where, is_held)
+            .order_by(distance.asc(), BibliographicRecordModel.titn.asc())
+            .limit(limit)
+        )
+
+    async def _records_of(
+        self, ranked: Select[tuple[UUID, float]]
+    ) -> Sequence[Row[tuple[BibliographicRecordModel, float]]]:
+        """The records of an (id, distance) ranking, nearest first, ties by titn."""
+        nearest = ranked.subquery("nearest")
+        stmt = (
+            select(BibliographicRecordModel, nearest.c.distance)
+            .join(nearest, nearest.c.id == BibliographicRecordModel.id)
+            .options(selectinload(BibliographicRecordModel.contributors))
+            .order_by(nearest.c.distance.asc(), BibliographicRecordModel.titn.asc())
+        )
+        return (await self._session.execute(stmt)).all()
+
+    async def _held_in(self, codes: list[str], record_ids: list[UUID]) -> frozenset[UUID]:
+        """Which of `record_ids` have an active copy in one of `codes`."""
+        stmt = select(CopyModel.record_id).where(
+            CopyModel.record_id.in_(record_ids),
+            CopyModel.is_active.is_(True),
+            CopyModel.branch_code.in_(codes),
+        )
+        return frozenset((await self._session.execute(stmt)).scalars())
 
     async def _feedback_vectors(
         self, feedback: WeightedSignals | None

@@ -38,7 +38,11 @@ from bibliohack.catalog.domain.literary_profile import (
     default_scope_forms,
 )
 from bibliohack.catalog.infrastructure.postgres.facet_cube_source import load_facet_cube
-from bibliohack.catalog.infrastructure.postgres.knn_sql import cosine_distance_to
+from bibliohack.catalog.infrastructure.postgres.knn_sql import (
+    KNN_EF_SEARCH,
+    cosine_distance_to,
+    prepare_index_walk,
+)
 from bibliohack.catalog.infrastructure.postgres.models import (
     BibliographicRecordModel,
     ContributorModel,
@@ -79,12 +83,6 @@ _MAX_SEARCH_LIMIT = 100
 # only for the neighbours it needs (semantic_page.py).
 _KNN_POOL = 200
 
-# Candidates the HNSW walk weighs (pgvector's default is 40). The walk is in
-# memory and only the rows returned read their full vector, so weighing 200 for
-# a page of 20 costs milliseconds and keeps the quality of ranking 200: on the
-# NAS, 19.5 of the first 20 agree with a walk of 1,000 (2027-01-01).
-_KNN_EF_SEARCH = 200
-
 # Served, content-addressed cover URL (under /catalog so it rides the existing
 # tunnel route to the api). Immutable, so it's safe to cache hard at the edge.
 _COVER_URL = "/catalog/covers/{}.webp"
@@ -107,7 +105,7 @@ class PostgresCatalogReadRepository:
         catalogue_facets: FacetCubeSource | None = None,
         scoped_facets: ScopedFacetCubes | None = None,
         knn_pool: int = _KNN_POOL,
-        knn_ef_search: int = _KNN_EF_SEARCH,
+        knn_ef_search: int = KNN_EF_SEARCH,
     ) -> None:
         self._session = session
         # The whole catalogue's facet cube (cached by the caller). Without it,
@@ -539,10 +537,7 @@ class PostgresCatalogReadRepository:
         nearest_q = self._apply_library_scope(
             self._apply_scope(nearest_q, scope), library_branch_codes
         )
-        # Scope filters apply after the walk has collected `hnsw.ef_search`
-        # candidates; the iterative scan keeps walking until the LIMIT is met.
-        await self._session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
-        await self._session.execute(text(f"SET LOCAL hnsw.ef_search = {int(self._knn_ef_search)}"))
+        await prepare_index_walk(self._session, ef_search=self._knn_ef_search)
 
         # The (id, distance) pairs come back to the process, which hands the
         # rows that can appear in this page to the page query as a VALUES list.

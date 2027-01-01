@@ -216,7 +216,12 @@ has coordinates (571 of 573, geocoded with Nominatim).</p>
 <ol start="2">
 <li><strong>Candidates</strong>: nearest records to that average, without the books already on the
    shelf. Those available in followed libraries get a small boost (0.05), or are the
-   only ones with <code>nearby=true</code>.</li>
+   only ones with <code>nearby=true</code>.
+   Both ways walk the vector index, like semantic search, because reading every vector
+   takes more than the API's limit of 30 s. With <code>nearby=true</code> the walk skips what the
+   followed libraries don't hold, up to 400,000 records: about 1 s for most libraries and
+   up to 5 s for the smallest. If it ends without filling the list, the few books they
+   hold are ranked one by one.</li>
 <li><strong>Reasons</strong>: the LLM writes why each one fits. If it fails, they go without text.</li>
 </ol>
 <p>The result is cached under a key made of the shelf, the libraries and the feedback,
