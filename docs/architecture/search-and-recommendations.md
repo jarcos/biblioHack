@@ -32,12 +32,15 @@ visit after a deploy doesn't wait.
 | `mode` | How it works |
 | --- | --- |
 | `keyword` | Postgres full text in Spanish, ignoring accents, over title and authors |
-| `semantic` | Embeds the query and takes the 200 nearest records. `total` is the size of that pool |
+| `semantic` | Embeds the query and pages through the 200 nearest records. `total` is 200 until the results run out |
 | `hybrid` | Joins the top 50 of each with Reciprocal Rank Fusion (k = 60) |
 
 If the embedding provider fails, `semantic` and `hybrid` answer with keyword
 results. Relevance only breaks ties: the query decides the order. So a semantic page
-reads only its own records, plus any tied with its first or last one, not the whole pool.
+asks for its own neighbours and one more, which tells whether there is a next page; if
+the last ones are tied, it asks for more until the tie is complete. Each neighbour costs
+about two disk reads ([why](data-model.md#memory)), so later pages are slower. The walk
+weighs 200 candidates (`hnsw.ef_search`), whatever the page.
 
 **Query rewriting.** «Lo último de Irene Vallejo» is turned into a filter by author
 sorted by date. Simple rules decide whether a query deserves the call to the LLM.

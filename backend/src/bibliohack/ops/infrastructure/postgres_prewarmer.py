@@ -18,6 +18,13 @@ if TYPE_CHECKING:
 
 _RELATION = text("SELECT to_regclass(:relation)")
 _PREWARM = text("SELECT pg_prewarm(to_regclass(:relation), 'buffer')")
+# The TOAST table and its index are named after the table's OID, so the name
+# differs in each database.
+_TOAST_INDEX = text(
+    "SELECT i.indexrelid::regclass::text FROM pg_class t "
+    "JOIN pg_index i ON i.indrelid = t.reltoastrelid "
+    "WHERE t.oid = to_regclass(:table)"
+)
 
 
 class PostgresPrewarmer:
@@ -30,3 +37,10 @@ class PostgresPrewarmer:
             raise LookupError(msg)
         blocks = (await self._session.execute(_PREWARM, {"relation": relation})).scalar()
         return int(blocks or 0)
+
+    async def toast_index_of(self, table: str) -> str:
+        name = (await self._session.execute(_TOAST_INDEX, {"table": table})).scalar()
+        if name is None:
+            msg = f'table "{table}" has no TOAST index'
+            raise LookupError(msg)
+        return str(name)

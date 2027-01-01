@@ -51,7 +51,11 @@ from bibliohack.catalog.infrastructure.postgres.scope_sql import (
     copy_is_optimistically_available,
     held_in,
 )
-from bibliohack.catalog.infrastructure.postgres.semantic_page import rows_deciding_page
+from bibliohack.catalog.infrastructure.postgres.semantic_page import (
+    neighbours_to_ask,
+    rows_deciding_page,
+    tie_crosses_the_cut,
+)
 from bibliohack.covers.infrastructure.postgres.models import CoverModel
 from bibliohack.holdings.infrastructure.postgres.models import BranchModel, CopyModel
 
@@ -71,9 +75,15 @@ if TYPE_CHECKING:
 # million rows in one go.
 _MAX_SEARCH_LIMIT = 100
 
-# Nearest neighbours a semantic search ranks and pages through: ten pages of
-# 20, and twice the most any caller asks for in one page (hybrid takes 50).
+# How far a semantic search pages: ten pages of 20. Each page asks the index
+# only for the neighbours it needs (semantic_page.py).
 _KNN_POOL = 200
+
+# Candidates the HNSW walk weighs (pgvector's default is 40). The walk is in
+# memory and only the rows returned read their full vector, so weighing 200 for
+# a page of 20 costs milliseconds and keeps the quality of ranking 200: on the
+# NAS, 19.5 of the first 20 agree with a walk of 1,000 (2027-01-01).
+_KNN_EF_SEARCH = 200
 
 # Served, content-addressed cover URL (under /catalog so it rides the existing
 # tunnel route to the api). Immutable, so it's safe to cache hard at the edge.
@@ -97,6 +107,7 @@ class PostgresCatalogReadRepository:
         catalogue_facets: FacetCubeSource | None = None,
         scoped_facets: ScopedFacetCubes | None = None,
         knn_pool: int = _KNN_POOL,
+        knn_ef_search: int = _KNN_EF_SEARCH,
     ) -> None:
         self._session = session
         # The whole catalogue's facet cube (cached by the caller). Without it,
@@ -105,8 +116,10 @@ class PostgresCatalogReadRepository:
         # The cubes of the reader's libraries and of what is on the shelf now
         # (cached by the caller). Without them those browses count live.
         self._scoped_facets = scoped_facets
-        # How many nearest neighbours semantic search ranks and pages through.
+        # How many nearest neighbours semantic search pages through, and how many
+        # candidates the index walk weighs to find them.
         self._knn_pool = knn_pool
+        self._knn_ef_search = knn_ef_search
         # The signed-in reader's primary branch (their first followed branch),
         # resolved by the router independently of `library_scope`. Drives
         # `available_at_primary` on summaries and the "available at my library"
@@ -491,13 +504,16 @@ class PostgresCatalogReadRepository:
         an embedding participate. `scope` applies the same literary/non-fiction
         filter as FTS.
 
-        The nearest `knn_pool` records come from a walk of the HNSW index,
-        whose ORDER BY must be the distance and nothing else; the D16
-        tie-break (relevance, then titn) is applied outside, over that pool.
-        `total` is the pool's size, as in hybrid search: a nearest-neighbour
+        The neighbours come from a walk of the HNSW index, whose ORDER BY must
+        be the distance and nothing else; the D16 tie-break (relevance, then
+        titn) is applied outside. A page asks only for the neighbours it needs
+        (`semantic_page.py`), and pagination stops at `knn_pool`.
+
+        `total` is the pool's size while there are more rows than the page
+        shows, and the number found once the walk runs out: a nearest-neighbour
         query has no "matching" set to count, and counting the embedded
         catalogue was a full scan that grew with the backfill (15 s on
-        2026-11-26). Pagination therefore stops at the pool.
+        2026-11-26).
         """
         capped_limit = max(1, min(limit, _MAX_SEARCH_LIMIT))
         capped_offset = max(0, offset)
@@ -507,6 +523,14 @@ class PostgresCatalogReadRepository:
             return SearchPage(
                 query=query, items=(), total=0, limit=capped_limit, offset=capped_offset
             )
+        if capped_offset >= self._knn_pool:
+            return SearchPage(
+                query=query,
+                items=(),
+                total=self._knn_pool,
+                limit=capped_limit,
+                offset=capped_offset,
+            )
 
         distance = cosine_distance_to(vector)
         nearest_q = select(BibliographicRecordModel.id, distance.label("distance")).where(
@@ -515,19 +539,30 @@ class PostgresCatalogReadRepository:
         nearest_q = self._apply_library_scope(
             self._apply_scope(nearest_q, scope), library_branch_codes
         )
-        pool_q = nearest_q.order_by(distance.asc()).limit(self._knn_pool)
         # Scope filters apply after the walk has collected `hnsw.ef_search`
-        # candidates; the iterative scan keeps walking until the pool is full.
+        # candidates; the iterative scan keeps walking until the LIMIT is met.
         await self._session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        await self._session.execute(text(f"SET LOCAL hnsw.ef_search = {int(self._knn_ef_search)}"))
 
-        # One walk of the index: the pool (at most `knn_pool` id/distance pairs)
-        # comes back to the process, which counts it and hands the rows that
-        # can appear in this page to the page query as a VALUES list. Counting
-        # and paging as two statements over the same subquery repeated the walk
-        # (0.9-1.3 s cold, twice).
-        pool = [(row.id, float(row.distance)) for row in await self._session.execute(pool_q)]
-        total = len(pool)
-        deciding, page_offset = rows_deciding_page(pool, offset=capped_offset, limit=capped_limit)
+        # The (id, distance) pairs come back to the process, which hands the
+        # rows that can appear in this page to the page query as a VALUES list.
+        asked = neighbours_to_ask(offset=capped_offset, limit=capped_limit, pool=self._knn_pool)
+        while True:
+            nearest_rows = [
+                (row.id, float(row.distance))
+                for row in await self._session.execute(
+                    nearest_q.order_by(distance.asc()).limit(asked)
+                )
+            ]
+            if asked == self._knn_pool or not tie_crosses_the_cut(
+                nearest_rows, offset=capped_offset, limit=capped_limit, asked=asked
+            ):
+                break
+            asked = min(self._knn_pool, asked * 2)
+        total = len(nearest_rows) if len(nearest_rows) < asked else self._knn_pool
+        deciding, page_offset = rows_deciding_page(
+            nearest_rows, offset=capped_offset, limit=capped_limit
+        )
         if not deciding:
             return SearchPage(
                 query=query, items=(), total=total, limit=capped_limit, offset=capped_offset

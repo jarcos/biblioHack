@@ -1,10 +1,16 @@
-"""Which of the nearest neighbours a page of semantic results has to read.
+"""Which of the nearest neighbours a page of semantic results needs.
 
-The index walk returns 200 (id, distance) pairs and a page shows 20. The order
-is the distance, and relevance only breaks exact ties (D16), so the page is
-known before reading a single record: its slice of the pool, plus whoever is
-tied with its first or last row. Reading all 200 records and their relevance to
-sort them cost some 180 needless random reads when the data was not in memory.
+Each neighbour the index walk returns costs about two random disk reads when the
+data is cold: Postgres takes the distance it returns from the full vector, which
+lives in TOAST, not from the index (2027-01-01: 200 neighbours, some 390 reads,
+5 s). So a page asks for its own rows and one more, which tells whether there is
+a next page.
+
+The order is the distance, and relevance only breaks exact ties (D16), so the
+records to read are known before reading any: the page's slice, plus whoever is
+tied with its first or last row. Editions with the same text have the same
+vector, so ties do happen; one that reaches the last row asked for may go on
+beyond it, and the caller has to ask for more.
 """
 
 from __future__ import annotations
@@ -28,3 +34,18 @@ def rows_deciding_page[T](
     start = bisect_left(distances, page[0][1])
     end = bisect_right(distances, page[-1][1])
     return ranked[start:end], offset - start
+
+
+def neighbours_to_ask(*, offset: int, limit: int, pool: int) -> int:
+    """The page's last row and one more, never beyond the pool."""
+    return min(pool, offset + limit + 1)
+
+
+def tie_crosses_the_cut[T](
+    rows: Sequence[tuple[T, float]], *, offset: int, limit: int, asked: int
+) -> bool:
+    """Whether the page's last row is tied with the last of the `asked` ones."""
+    if len(rows) < asked:
+        return False  # the walk ran out: there is nothing beyond
+    distances = sorted(distance for _, distance in rows)
+    return distances[min(offset + limit, len(distances)) - 1] == distances[-1]

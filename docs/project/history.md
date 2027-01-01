@@ -30,6 +30,8 @@ One line each. The detail is in the commits; outages are in
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Semantic search asks for the neighbours of its page, not 200: each one cost two disk reads, 5 s in all for a new query |
+| 2027-01-01 | Crawler rebuilt: its abandoned queries stop too |
 | 2027-01-01 | Architecture review: spending limit on paid searches, fewer reads per semantic search and record page, interrupted imports resume, abandoned queries stop, the deploy checks the catalogue |
 | 2027-01-01 | Documentation reorganised by subject |
 | 2026-12-31 | System woken up; crawler at a maintenance pace; UptimeRobot watches the catalogue |

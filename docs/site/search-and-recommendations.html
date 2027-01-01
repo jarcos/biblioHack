@@ -73,7 +73,7 @@ visit after a deploy doesn't wait.</p>
 </tr>
 <tr>
 <td><code>semantic</code></td>
-<td>Embeds the query and takes the 200 nearest records. <code>total</code> is the size of that pool</td>
+<td>Embeds the query and pages through the 200 nearest records. <code>total</code> is 200 until the results run out</td>
 </tr>
 <tr>
 <td><code>hybrid</code></td>
@@ -83,7 +83,10 @@ visit after a deploy doesn't wait.</p>
 </table>
 <p>If the embedding provider fails, <code>semantic</code> and <code>hybrid</code> answer with keyword
 results. Relevance only breaks ties: the query decides the order. So a semantic page
-reads only its own records, plus any tied with its first or last one, not the whole pool.</p>
+asks for its own neighbours and one more, which tells whether there is a next page; if
+the last ones are tied, it asks for more until the tie is complete. Each neighbour costs
+about two disk reads (<a href="data-model.html#memory">why</a>), so later pages are slower. The walk
+weighs 200 candidates (<code>hnsw.ef_search</code>), whatever the page.</p>
 <p><strong>Query rewriting.</strong> «Lo último de Irene Vallejo» is turned into a filter by author
 sorted by date. Simple rules decide whether a query deserves the call to the LLM.
 It has one second (<code>QUERY_REWRITE_BUDGET_SECONDS</code>) and its own fast paid model

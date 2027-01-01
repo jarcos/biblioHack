@@ -98,7 +98,24 @@ async def test_an_unknown_relation_is_a_lookup_error(dsn: str) -> None:
         await engine.dispose()
 
 
+async def test_the_toast_index_is_found_by_its_table_and_read(dsn: str) -> None:
+    from bibliohack.shared.infrastructure.settings import get_settings
+
+    engine = make_engine(get_settings())
+    try:
+        async with make_session_factory(engine)() as session:
+            prewarmer = PostgresPrewarmer(session)
+            index = await prewarmer.toast_index_of("bibliographic_records")
+            assert index.startswith("pg_toast.pg_toast_")
+            assert await prewarmer.prewarm(index) >= 1
+            with pytest.raises(LookupError, match="no_such_table"):
+                await prewarmer.toast_index_of("no_such_table")
+    finally:
+        await engine.dispose()
+
+
 def test_the_cli_prewarms_the_hot_indexes(dsn: str) -> None:
     result = CliRunner().invoke(ops_app, ["prewarm"])
     assert result.exit_code == 0, result.output
     assert "prewarmed ix_bibrec_embedding_hnsw_half" in result.output
+    assert "pg_toast.pg_toast_" in result.output

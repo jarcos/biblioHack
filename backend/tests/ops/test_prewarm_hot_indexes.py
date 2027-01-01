@@ -12,6 +12,7 @@ import pytest
 
 from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
     HOT_INDEXES,
+    TABLES_WITH_HOT_TOAST_INDEX,
     PrewarmHotIndexes,
     hot_relations,
 )
@@ -29,6 +30,12 @@ class _Prewarmer:
             msg = f'relation "{relation}" does not exist'
             raise LookupError(msg)
         return self._blocks[relation]
+
+    async def toast_index_of(self, table: str) -> str:
+        if table in self._failing:
+            msg = f'table "{table}" has no TOAST index'
+            raise LookupError(msg)
+        return f"toast_of_{table}"
 
 
 def test_the_vector_index_is_hot() -> None:
@@ -93,3 +100,27 @@ async def test_when_everything_fails_only_failures_are_reported() -> None:
     ).execute()
 
     assert report.message == 'failed a: relation "a" does not exist'
+
+
+def test_the_index_of_the_full_vectors_is_hot() -> None:
+    """Each neighbour returned reads its full vector from TOAST; a third of those
+    disk reads were of the TOAST's index, which is only 58 MB (2027-01-01)."""
+    assert "bibliographic_records" in TABLES_WITH_HOT_TOAST_INDEX
+
+
+async def test_a_toast_index_is_found_by_its_table() -> None:
+    """Its name carries an OID, different in each database."""
+    prewarmer = _Prewarmer({"a": 128, "toast_of_t": 256})
+
+    report = await PrewarmHotIndexes(prewarmer, relations=("a",), toast_indexes_of=("t",)).execute()
+
+    assert prewarmer.asked == ["a", "toast_of_t"]
+    assert report.message == "prewarmed a (1 MB), toast_of_t (2 MB)"
+
+
+async def test_a_table_without_toast_is_reported_and_doesnt_stop_the_rest() -> None:
+    report = await PrewarmHotIndexes(
+        _Prewarmer({"a": 128}, failing=frozenset({"t"})), relations=("a",), toast_indexes_of=("t",)
+    ).execute()
+
+    assert report.message == 'prewarmed a (1 MB); failed t: table "t" has no TOAST index'

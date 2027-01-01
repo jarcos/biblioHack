@@ -71,3 +71,7 @@ class RelationPrewarmer(Protocol):
     async def prewarm(self, relation: str) -> int:
         """Blocks read. Raises LookupError when `relation` doesn't exist."""
         ...
+
+    async def toast_index_of(self, table: str) -> str:
+        """Name of the index of `table`'s TOAST. Raises LookupError without one."""
+        ...

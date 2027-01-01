@@ -17,6 +17,7 @@ import typer
 from bibliohack.ops.application.use_cases.apply_migrations import ApplyMigrations
 from bibliohack.ops.application.use_cases.check_schema_revision import CheckSchemaRevision
 from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
+    TABLES_WITH_HOT_TOAST_INDEX,
     PrewarmHotIndexes,
     hot_relations,
 )
@@ -117,4 +118,8 @@ def prewarm() -> None:
 async def _prewarm() -> PrewarmReport:
     async with transactional_session() as session:
         relations = hot_relations(include_catalogue_heap=get_settings().prewarm_catalogue_heap)
-        return await PrewarmHotIndexes(PostgresPrewarmer(session), relations=relations).execute()
+        return await PrewarmHotIndexes(
+            PostgresPrewarmer(session),
+            relations=relations,
+            toast_indexes_of=TABLES_WITH_HOT_TOAST_INDEX,
+        ).execute()

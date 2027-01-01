@@ -28,6 +28,11 @@ HOT_INDEXES: tuple[str, ...] = (
     "pk_copy_latest_status",
 )
 
+# Every neighbour a KNN returns reads its full vector from TOAST, through the
+# TOAST's index. The vectors (4.7 GB) don't fit in memory; their index is 58 MB
+# and was a third of the disk reads (NAS, 2027-01-01).
+TABLES_WITH_HOT_TOAST_INDEX: tuple[str, ...] = ("bibliographic_records",)
+
 # The KNN reads one heap tuple per candidate to apply the scope filter
 # (audience, literary_form): 1.2 GB without the TOAST. Cold, 4,624 reads and
 # 2.95 s; hot, 92 ms (EXPLAIN on the NAS, 2026-12-17). But the hot set is then
@@ -67,13 +72,18 @@ class PrewarmReport:
 
 class PrewarmHotIndexes:
     def __init__(
-        self, prewarmer: RelationPrewarmer, *, relations: Sequence[str] = HOT_INDEXES
+        self,
+        prewarmer: RelationPrewarmer,
+        *,
+        relations: Sequence[str] = HOT_INDEXES,
+        toast_indexes_of: Sequence[str] = (),
     ) -> None:
         if not relations:
             msg = "at least one relation to prewarm"
             raise ValueError(msg)
         self._prewarmer = prewarmer
         self._relations = tuple(relations)
+        self._toast_indexes_of = tuple(toast_indexes_of)
 
     async def execute(self) -> PrewarmReport:
         warmed: list[tuple[str, int]] = []
@@ -83,4 +93,10 @@ class PrewarmHotIndexes:
                 warmed.append((relation, await self._prewarmer.prewarm(relation)))
             except LookupError as error:
                 failed.append((relation, str(error)))
+        for table in self._toast_indexes_of:
+            try:
+                index = await self._prewarmer.toast_index_of(table)
+                warmed.append((index, await self._prewarmer.prewarm(index)))
+            except LookupError as error:
+                failed.append((table, str(error)))
         return PrewarmReport(tuple(warmed), tuple(failed))

@@ -764,6 +764,95 @@ async def test_semantic_total_is_the_neighbour_pool_not_the_embedded_catalogue(
             assert first.total == 2
             assert [item.titn for item in first.items] == [1, 2]
             assert past_the_pool.items == ()
+            assert (past_the_pool.total, past_the_pool.has_more) == (2, False)
+    finally:
+        await engine.dispose()
+
+
+async def test_semantic_asks_only_for_the_neighbours_of_its_page(
+    applied_db: str, semantic_client: AsyncClient
+) -> None:
+    """2027-01-01: new searches took 5-6 s in production. Postgres computes the
+    distance of every neighbour it returns from the full vector, which lives in
+    TOAST (4.7 GB, on disk): 200 neighbours were some 390 random reads, for a
+    page of 20."""
+    statements = await _capture_knn_statements(
+        semantic_client, "/catalog/search", {"q": "novela", "mode": "semantic", "limit": "2"}
+    )
+
+    assert len(statements) == 1
+    _, parameters = statements[0]
+    assert 3 in parameters
+    assert 200 not in parameters
+
+
+async def test_semantic_total_is_exact_once_the_walk_runs_out(
+    applied_db: str, embedded: None
+) -> None:
+    """With more rows beyond the page `total` is the pool's cap; on the last
+    page, what was found. `has_more` is right in both."""
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            repo = PostgresCatalogReadRepository(session, knn_pool=50)
+            vector = [1.0] + [0.0] * (_DIM - 1)
+
+            first = await repo.semantic_search(
+                query_vector=vector, scope=SearchScope.ALL, limit=1, offset=0
+            )
+            last = await repo.semantic_search(
+                query_vector=vector, scope=SearchScope.ALL, limit=1, offset=2
+            )
+
+            assert ([i.titn for i in first.items], first.total, first.has_more) == ([1], 50, True)
+            assert ([i.titn for i in last.items], last.total, last.has_more) == ([3], 3, False)
+
+            beyond = await repo.semantic_search(
+                query_vector=vector, scope=SearchScope.ALL, limit=1, offset=5
+            )
+            assert (beyond.items, beyond.total, beyond.has_more) == ((), 3, False)
+    finally:
+        await engine.dispose()
+
+
+async def test_semantic_pages_through_a_tie_without_repeating_or_losing_records(
+    applied_db: str, embedded: None
+) -> None:
+    """Editions with the same text have the same vector. When the page's cut
+    falls inside such a tie, the whole group is needed to order it by relevance
+    (D16); otherwise two pages could show the same edition and hide another."""
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            await session.execute(
+                text("UPDATE bibliographic_records SET embedding = CAST(:v AS vector)"),
+                {"v": _vec(0.8, 0.6, 0.0)},
+            )
+            for titn, score in ((1, 0.2), (2, 0.5), (3, 0.9)):
+                await session.execute(
+                    text(
+                        "UPDATE record_relevance SET score = :score WHERE record_id = "
+                        "(SELECT id FROM bibliographic_records WHERE titn = :titn)"
+                    ),
+                    {"score": score, "titn": titn},
+                )
+            repo = PostgresCatalogReadRepository(session)
+
+            shown = [
+                item.titn
+                for offset in range(3)
+                for item in (
+                    await repo.semantic_search(
+                        query_vector=[1.0] + [0.0] * (_DIM - 1),
+                        scope=SearchScope.ALL,
+                        limit=1,
+                        offset=offset,
+                    )
+                ).items
+            ]
+
+            assert shown == [3, 2, 1]
+            await session.rollback()
     finally:
         await engine.dispose()
 
@@ -783,9 +872,8 @@ async def test_semantic_fills_the_page_when_scope_hides_the_nearest(
             )
             for guc in ("enable_seqscan", "enable_sort", "enable_incremental_sort"):
                 await session.execute(text(f"SET LOCAL {guc} = off"))
-            await session.execute(text("SET LOCAL hnsw.ef_search = 1"))
 
-            page = await PostgresCatalogReadRepository(session).semantic_search(
+            page = await PostgresCatalogReadRepository(session, knn_ef_search=1).semantic_search(
                 query_vector=[1.0] + [0.0] * (_DIM - 1), limit=1
             )
 

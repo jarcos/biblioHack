@@ -103,5 +103,12 @@ current head is `20261213_0029`.
 Vector search is fast only while its data stays in `shared_buffers` (6 GB in
 production): the vector index (2.2 GB), the records table (1.2 GB) and
 `copy_latest_status` (1 GB). Each deploy loads them with `bibliohack ops prewarm`.
+
+The full vectors (4.7 GB, in TOAST) don't fit, and **Postgres reads one for every
+neighbour a query returns**: it takes the distance from the row, not from the index,
+even if the query doesn't select it. That is about two random reads of 13 ms each from
+the NAS's disks, so ask for as few neighbours as possible. `prewarm` also loads the
+index of that TOAST (58 MB), which was a third of those reads.
+
 When the index grows, `shared_buffers` has to grow with it, which is why the
 embedding job runs at a low daily rate.
