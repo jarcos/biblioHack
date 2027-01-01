@@ -116,9 +116,7 @@ class Settings(BaseSettings):
 
     # ───── Branch geocoding (Libraries L0) ─────
     # Nominatim's usage policy requires a descriptive UA with contact info.
-    nominatim_user_agent: str = (
-        "bibliohack/0.1 (+https://biblio.josearcos.me; hello@josearcos.me)"
-    )
+    nominatim_user_agent: str = "bibliohack/0.1 (+https://biblio.josearcos.me; hello@josearcos.me)"
 
     # ───── Identity / auth (§4) ─────
     # Public base URL used in emails (verification / password-reset links).
