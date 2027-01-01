@@ -74,7 +74,7 @@ class PostgresAccountExporter:
         return {
             "format": "bibliohack-account-export/1",
             # Catalogue-derived fields (matched titles, recommendations) carry
-            # the Junta's CC-BY attribution obligation (ARCHITECTURE §12.1).
+            # the Junta's CC-BY attribution obligation (docs/architecture/decisions.md).
             "attribution": "Información obtenida del Portal de la Junta de Andalucía",
             "account": {
                 "email": user.email,

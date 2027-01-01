@@ -11,7 +11,7 @@
 # `restart: unless-stopped` then keeps it crawling across reboots — set & forget.
 #
 # Requires the same .env (POSTGRES_PASSWORD) used by docker-compose.prod.yml.
-# Tune growth/politeness via the env block below. See ARCHITECTURE.md §10.
+# Tune growth/politeness via the env block below. See docs/operations/deployment.md.
 # ───────────────────────────────────────────────────────────────
 
 services:

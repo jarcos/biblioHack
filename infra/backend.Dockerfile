@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev || uv sync --no-dev
 
 # Migrations ship in the image so the deploy can run `alembic upgrade head`
-# inside the api container (CI/CD auto-deploy — ARCHITECTURE.md §10.1).
+# inside the api container (CI/CD auto-deploy — docs/operations/deployment.md).
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./alembic.ini
 

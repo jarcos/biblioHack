@@ -1,6 +1,6 @@
 """Canon seed — the "works worth having" list that drives canon import.
 
-The one rule (see ``docs/design/canon-import.md``): biblioHack is a *mirror* of
+The one rule (see ``docs/architecture/catalogue-ingest.md``): biblioHack is a *mirror* of
 what the Red de Bibliotecas Públicas de Andalucía actually holds. So external
 knowledge bases (Wikidata, award lists, Open Library) are **not** imported as
 catalogue records — that would invent holdings with no copies and no

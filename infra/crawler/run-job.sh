@@ -167,7 +167,7 @@ case "$JOB" in
       --rate "${CRAWL_RATE:-1.0}"
     ;;
   backlist)
-    # M7 (docs/design/m7-backlist-crawl.md): top up the pre-2024 TITN backlog.
+    # M7 (docs/architecture/catalogue-ingest.md): top up the pre-2024 TITN backlog.
     # DB-only seeding (idempotent) at a lower priority than novedades, so the
     # hourly discover_worker drains fresh records first and fills idle capacity
     # with the backlist. Shares the crawl lock (default below) because it probes

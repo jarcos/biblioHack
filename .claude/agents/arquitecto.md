@@ -10,14 +10,11 @@ juicio corto y concreto.
 
 ## El mapa
 
-`backend/src/bibliohack/` — cuatro contextos delimitados:
+`backend/src/bibliohack/` — los contextos delimitados y qué posee cada uno
+están en `docs/architecture/overview.md`, «Bounded contexts». Las decisiones
+cerradas, en `docs/architecture/decisions.md`: no propongas reabrirlas.
 
-- `catalog` — la obra y sus ediciones. El modelo canónico.
-- `holdings` — qué ejemplares existen y en qué biblioteca.
-- `availability` — el estado prestable/no prestable en el tiempo.
-- `covers` — resolución de portadas. Plano de worker, opcional.
-
-Y `shared/` para lo transversal (settings, db, logging, ratelimit).
+`shared/` es para lo transversal (settings, db, logging, ratelimit).
 
 Dentro de cada contexto, cuatro capas:
 

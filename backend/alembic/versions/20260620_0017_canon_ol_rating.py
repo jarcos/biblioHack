@@ -2,7 +2,7 @@
 
 Adds ``canon_seed.ol_rating_count`` — the Open Library ratings count for a seed
 work, a popularity signal that deepens the canon notability (see
-``docs/design/canon-import.md`` → Sources / C4). Nullable on purpose:
+``docs/architecture/catalogue-ingest.md``). Nullable on purpose:
 
 - ``NULL``  = not yet checked against Open Library (the enrich job's work queue),
 - ``0``     = checked, Open Library has no ratings,

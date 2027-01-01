@@ -175,7 +175,7 @@ def _report(problems: list[str]) -> str:
     listed = "\n".join(f"- `{problem}`" for problem in problems)
     return (
         f"Comprobado desde fuera, con reintentos durante varios minutos:\n\n{listed}\n\n"
-        "Por dónde empezar: `docs/ops/hibernation-runbook.md`, «When the catalogue is down». "
+        "Por dónde empezar: `docs/operations/production.md`, «When something is down». "
         "Este aviso se cierra solo cuando el catálogo vuelva a responder."
     )
 

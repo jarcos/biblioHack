@@ -4,7 +4,7 @@ Kept free of httpx so the query text and the binding→:class:`CanonSeedWork`
 mapping are unit-testable without hitting the network. The live client
 (``client.py``) only adds pagination, politeness, and JSON transport.
 
-Query shape (see ``docs/design/canon-import.md`` → "The canon seed builder"):
+Query shape (see ``docs/architecture/catalogue-ingest.md``):
 literary works (``wdt:P31/wdt:P279* wd:Q7725634``) that are notable enough
 (Wikipedia sitelink count ≥ a floor) and are either in Spanish
 (``wdt:P407 wd:Q1321``) or carry a literary award (``wdt:P166``). Per work we

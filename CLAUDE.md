@@ -1,24 +1,15 @@
 # CLAUDE.md
 
-See [`AGENTS.md`](./AGENTS.md) — the canonical guidance for AI assistants and
-contributors working in this repo. (This pointer exists so Claude Code, which
-looks for `CLAUDE.md`, finds it.)
+The rules for this repository are in [`AGENTS.md`](./AGENTS.md), and the
+documentation starts at [`docs/README.md`](./docs/README.md). This file exists
+because Claude Code looks for it.
 
-Quick reminders, full detail in `AGENTS.md`:
+The ones that cost most when forgotten:
 
-- Full design: `docs/design/architecture.md`.
-- **Docs are generated:** edit the Markdown under `docs/`, then run `make docs`;
-  never hand-edit `docs/site/*.html`. CI fails on a stale site.
-- Ship workflow: commit + push to `main`; CI gates and auto-deploys. Never deploy
-  on red. Backend gate: `ruff format --check .`, `ruff check .`, `mypy src`, `pytest`.
-- Add an Alembic revision for every schema change.
-- Be a good OPAC citizen — never raise crawler request rates casually.
-- Don't break the OpenTelemetry instrumentation in `infra/backend.Dockerfile`.
-- **Standards** (full text in `AGENTS.md` → *Engineering standards*): TDD —
-  test first, always; DDD — dependencies point inward, `domain` imports nothing
-  from the framework; SOLID, all five; coverage is a **ratchet** at
-  `fail_under = 82` and only goes up. `pytest` can fail with every test green
-  if coverage drops — that's a red.
-- **Subagents** (`.claude/agents/`): `verificador` runs `make check` and gives a
-  VERDE/ROJO/INESTABLE verdict — run it before every commit. `arquitecto`
-  reviews hexagonal boundaries; it only reads.
+- Test first. `make check` green before every commit; coverage only goes up.
+- Edit `docs/**/*.md`, then `make docs`. Never edit `docs/site/*.html`.
+- Every schema change: an Alembic revision, `EXPECTED_SCHEMA_REVISION` in the same
+  commit, and a rebuild of the crawler after the deploy.
+- Never raise the crawler's request rate.
+- Subagents in `.claude/agents/`: `verificador` runs the gate and gives a verdict before
+  each commit; `arquitecto` reviews boundaries and only reads.

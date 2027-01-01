@@ -1,60 +1,16 @@
 # biblioHack — backend
 
-FastAPI + SQLAlchemy 2.0 + pgvector. Hexagonal architecture with six bounded contexts plus a `shared` module.
-
-## Setup
+FastAPI + SQLAlchemy 2 (async), hexagonal, one module per bounded context.
 
 ```bash
-# From this directory
-uv sync --all-extras    # install runtime + scraper + ai + worker + dev
-```
-
-If you only need the lean dev shell:
-
-```bash
-uv sync                 # runtime + dev only
-```
-
-## Common tasks
-
-All targets are also wrapped in the **repo-root** `Makefile` (`make backend-*`):
-
-```bash
-uv run ruff check .         # lint
-uv run ruff format .        # format
-uv run mypy src             # typecheck
-uv run pytest               # unit + integration tests
+uv sync --all-extras       # or `uv sync` for runtime + dev only
+uv run pytest              # needs Docker: the integration tests start Postgres and Redis
+uv run bibliohack --help   # the CLI: crawler jobs, shelves, operations
 uv run uvicorn bibliohack.interfaces.http.app:app --reload
 ```
 
-## Layout
+Lint, types and the rest of the gate: `make backend-check` from the repository root.
 
-```
-src/bibliohack/
-├── shared/                 # framework-free primitives shared across contexts
-│   ├── domain/             # Entity, ValueObject, DomainEvent, identifiers
-│   ├── application/        # Result, UseCase, ports.EventBus
-│   └── infrastructure/     # settings, logging, event bus impl
-├── catalog/                # bibliographic records
-├── holdings/               # physical copies, branches, signatures
-├── availability/           # time-series of loan status
-├── reading_history/        # imported bookshelves
-├── recommendations/        # AI-driven recommender
-├── identity/               # users, preferences
-└── interfaces/             # composition root
-    └── http/               # FastAPI app
-```
-
-Each bounded context follows the same internal pattern:
-
-```
-<context>/
-├── domain/                 # entities, value objects, domain services
-├── application/            # use cases, ports (interfaces)
-├── infrastructure/         # adapters (db, http, external services)
-└── interfaces/             # FastAPI routers, dramatiq actors, CLI commands
-```
-
-**Rule of thumb**: `domain/` must not import from `application/` or `infrastructure/`. `application/` may import from `domain/` only. `infrastructure/` may import from both. `interfaces/` is the composition root and may import from all three.
-
-The CI typechecker enforces this via `mypy` + a small import-linter rule (added in M1 when there is actual domain code to protect).
+- Contexts and layers: [System overview](../docs/architecture/overview.md#bounded-contexts)
+- Tables and migrations: [Data model](../docs/architecture/data-model.md)
+- Setup and tests: [Development](../docs/operations/development.md)

@@ -189,7 +189,7 @@ jobs:
   #   - `if:`    → only on a direct push to main (never PRs/forks), and only
   #               once enabled via the `AUTODEPLOY_ENABLED` repo variable
   # Reaches the NAS (no public inbound) over Tailscale, then deploys over SSH.
-  # Design + required secrets: docs/design/architecture.md §10.1.
+  # Design + required secrets: docs/operations/deployment.md.
   deploy:
     name: deploy — NAS (biblio.josearcos.me)
     needs: [backend, frontend, docs, monitoring, docker-build]

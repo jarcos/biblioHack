@@ -239,7 +239,7 @@ class IsbnModel(Base):
 
 
 class ScrapeTaskModel(Base):
-    """State table for the discovery / refresh loop. See ARCHITECTURE.md §6.7."""
+    """State table for the discovery / refresh loop. See docs/architecture/catalogue-ingest.md."""
 
     __tablename__ = "scrape_tasks"
 
@@ -269,7 +269,7 @@ class ScrapeTaskModel(Base):
 class CanonSeedModel(Base):
     """The canon seed: "works worth having" from external knowledge bases.
 
-    NOT a catalogue record — see ``docs/design/canon-import.md`` and
+    NOT a catalogue record — see ``docs/architecture/catalogue-ingest.md`` and
     ``catalog.domain.canon``. Identity is ``(source, source_ref)`` (e.g.
     ``('wikidata', 'Q12345')``) so a monthly refresh upserts in place. The C1
     matcher fills ``matched_record_id`` / ``matched_via`` when the work is

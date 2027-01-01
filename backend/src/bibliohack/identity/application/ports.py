@@ -44,7 +44,7 @@ class UserRepository(Protocol):
 
 
 class PasswordHasher(Protocol):
-    """The `AuthProvider` of ARCHITECTURE.md §4 — local password auth."""
+    """The `AuthProvider` of docs/architecture/overview.md — local password auth."""
 
     def hash(self, plain: str) -> str: ...
 

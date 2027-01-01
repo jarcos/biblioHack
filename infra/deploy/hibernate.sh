@@ -1,7 +1,7 @@
 #!/bin/sh
 # SLOW DOWN: put biblioHack into hibernation. Runs on the NAS, from the project
 # directory (`make hibernate` pipes it over ssh). Idempotent: run it again and
-# it converges instead of failing. Runbook: docs/ops/hibernation-runbook.md.
+# it converges instead of failing. Runbook: docs/operations/hibernation.md.
 #
 #   sh hibernate.sh --dry-run                 # print the plan, change nothing
 #   sh hibernate.sh [--since YYYY-MM-DD] [--skip-backup] [--drain-timeout SECS]

@@ -1,4 +1,4 @@
-"""Process-wide Dramatiq broker (Redis, per ARCHITECTURE.md §5.1).
+"""Process-wide Dramatiq broker (Redis, per docs/architecture/overview.md).
 
 Importing this module configures the broker exactly once. Construction does
 NOT connect — Redis is touched only when a message is actually sent or

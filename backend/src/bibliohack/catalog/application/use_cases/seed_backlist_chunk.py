@@ -1,6 +1,6 @@
 """SeedBacklistChunk — resumably enumerate the TITN space for the backlist crawl.
 
-M7 (network-wide backlist crawl, see `docs/design/m7-backlist-crawl.md`) is a
+M7 (network-wide backlist crawl, see `docs/architecture/catalogue-ingest.md`) is a
 **coverage** job: the ongoing novedades discovery only seeds `@fepu>=2024`, so
 the pre-2024 backlist — in every province — is only as complete as the one-time
 bootstrap TITN sweep got. This use case closes the gap by walking the whole TITN

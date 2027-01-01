@@ -150,7 +150,7 @@ frontend-run: ## Run the Astro dev server.
 	cd frontend && pnpm dev
 
 # ────────────────────────────────────────────────────────────
-# Hibernation (docs/ops/hibernation-runbook.md) — runs ON THE NAS over ssh.
+# Hibernation (docs/operations/hibernation.md) — runs ON THE NAS over ssh.
 # The scripts ship with every deploy, so deploy first. Always rehearse:
 #   make hibernate ARGS=--dry-run        make wake ARGS=--dry-run
 # ────────────────────────────────────────────────────────────
