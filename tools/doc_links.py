@@ -9,11 +9,11 @@ import os
 import pathlib
 import re
 
-_CODE = re.compile(r"^```.*?^```|`[^`\n]*`", re.MULTILINE | re.DOTALL)
+_CODE = re.compile(r"(?:^```.*?^```)|(?:`[^`\n]*`)", re.MULTILINE | re.DOTALL)
 _FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 _LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
 _HREF = re.compile(r'href="([^"#]+\.md)(#[^"]*)?"')
-_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
+_HEADING = re.compile(r"^#{1,6} (.+)$", re.MULTILINE)
 _EXTERNAL = re.compile(r"[a-z]+:", re.IGNORECASE)
 
 
