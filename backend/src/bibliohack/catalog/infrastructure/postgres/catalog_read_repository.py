@@ -29,6 +29,7 @@ from bibliohack.catalog.application.dto import (
     CopyView,
     CoverView,
     FacetCount,
+    RankedRecord,
     SearchPage,
 )
 from bibliohack.catalog.domain.facet_cube import FACET_DIMENSIONS, CubeScope, FacetSelection
@@ -64,10 +65,11 @@ from bibliohack.covers.infrastructure.postgres.models import CoverModel
 from bibliohack.holdings.infrastructure.postgres.models import BranchModel, CopyModel
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from datetime import datetime
     from uuid import UUID
 
+    from sqlalchemy import Row
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
 
@@ -286,36 +288,18 @@ class PostgresCatalogReadRepository:
         capped_limit = max(1, min(limit, _MAX_SEARCH_LIMIT))
         capped_offset = max(0, offset)
 
-        # tsquery via plainto_tsquery — handles user input safely (no
-        # operator injection) and uses our spanish_unaccent config.
-        tsq = func.plainto_tsquery("spanish_unaccent", cleaned)
-        rank = func.ts_rank_cd(BibliographicRecordModel.fts, tsq)
-
-        base_q = select(BibliographicRecordModel).where(BibliographicRecordModel.fts.op("@@")(tsq))
-
-        # Default ("literary") scope: adult literature, all genres. Hide only
-        # records we are confident are children's/youth or non-fiction;
-        # 'unknown' on either axis stays visible. SearchScope.ALL skips this.
-        base_q = self._apply_scope(base_q, scope)
-        # Library scope (L3): hard-filter to records held in followed branches.
-        base_q = self._apply_library_scope(base_q, library_branch_codes)
+        base_q = self._matching(
+            select(BibliographicRecordModel), cleaned, scope, library_branch_codes
+        )
 
         # Count first (separate query — keeps the main fetch indexable).
         total = (
             await self._session.execute(select(func.count()).select_from(base_q.subquery()))
         ).scalar_one()
 
-        # D16: the query rank drives ordering; `relevance_score` only breaks
-        # near-ties (ts_rank_cd produces many equal ranks), so a stronger
-        # textual match is never displaced. titn is the final stable tiebreak.
         page_stmt = (
-            _join_relevance(base_q)
+            _by_text_rank(base_q, cleaned)
             .options(selectinload(BibliographicRecordModel.contributors))
-            .order_by(
-                rank.desc(),
-                RecordRelevanceModel.score.desc(),
-                BibliographicRecordModel.titn.asc(),
-            )
             .limit(capped_limit)
             .offset(capped_offset)
         )
@@ -329,6 +313,31 @@ class PostgresCatalogReadRepository:
             total=int(total),
             limit=capped_limit,
             offset=capped_offset,
+        )
+
+    async def keyword_ranking(
+        self,
+        *,
+        query: str,
+        limit: int,
+        scope: SearchScope = SearchScope.LITERARY,
+        library_branch_codes: list[str] | None = None,
+    ) -> tuple[RankedRecord, ...]:
+        """The first `limit` records of `search`, without reading their data."""
+        cleaned = query.strip()
+        if not cleaned:
+            return ()
+        matching = self._matching(_ranked_columns(), cleaned, scope, library_branch_codes)
+        stmt = _by_text_rank(matching, cleaned).limit(max(1, min(limit, _MAX_SEARCH_LIMIT)))
+        return _ranked(await self._session.execute(stmt))
+
+    def _matching(
+        self, stmt: _SelectT, query: str, scope: SearchScope, branch_codes: list[str] | None
+    ) -> _SelectT:
+        """Keep the records whose text matches `query`, within both scopes."""
+        matches = BibliographicRecordModel.fts.op("@@")(_tsquery(query))
+        return self._apply_library_scope(
+            self._apply_scope(stmt.where(matches), scope), branch_codes
         )
 
     async def browse(
@@ -530,61 +539,20 @@ class PostgresCatalogReadRepository:
                 offset=capped_offset,
             )
 
-        distance = cosine_distance_to(vector)
-        nearest_q = select(BibliographicRecordModel.id, distance.label("distance")).where(
-            BibliographicRecordModel.embedding.is_not(None)
-        )
-        nearest_q = self._apply_library_scope(
-            self._apply_scope(nearest_q, scope), library_branch_codes
-        )
-        await prepare_index_walk(self._session, ef_search=self._knn_ef_search)
-
-        # The (id, distance) pairs come back to the process, which hands the
-        # rows that can appear in this page to the page query as a VALUES list.
-        asked = neighbours_to_ask(offset=capped_offset, limit=capped_limit, pool=self._knn_pool)
-        while True:
-            nearest_rows = [
-                (row.id, float(row.distance))
-                for row in await self._session.execute(
-                    nearest_q.order_by(distance.asc()).limit(asked)
-                )
-            ]
-            if asked == self._knn_pool or not tie_crosses_the_cut(
-                nearest_rows, offset=capped_offset, limit=capped_limit, asked=asked
-            ):
-                break
-            asked = min(self._knn_pool, asked * 2)
-        total = len(nearest_rows) if len(nearest_rows) < asked else self._knn_pool
-        deciding, page_offset = rows_deciding_page(
-            nearest_rows, offset=capped_offset, limit=capped_limit
+        deciding, page_offset, total = await self._nearest_for_page(
+            vector,
+            limit=capped_limit,
+            offset=capped_offset,
+            scope=scope,
+            library_branch_codes=library_branch_codes,
         )
         if not deciding:
             return SearchPage(
                 query=query, items=(), total=total, limit=capped_limit, offset=capped_offset
             )
-        nearest = (
-            values(
-                column("id", PG_UUID),
-                column("distance", Double),
-                name="nearest",
-            )
-            .data(deciding)
-            .alias("nearest")
-        )
-
-        # D16: cosine distance drives ordering; relevance only breaks ties.
         page_stmt = (
-            _join_relevance(
-                select(BibliographicRecordModel).join(
-                    nearest, nearest.c.id == BibliographicRecordModel.id
-                )
-            )
+            _by_distance(select(BibliographicRecordModel), deciding)
             .options(selectinload(BibliographicRecordModel.contributors))
-            .order_by(
-                nearest.c.distance.asc(),
-                RecordRelevanceModel.score.desc(),
-                BibliographicRecordModel.titn.asc(),
-            )
             .limit(capped_limit)
             .offset(page_offset)
         )
@@ -598,6 +566,70 @@ class PostgresCatalogReadRepository:
             limit=capped_limit,
             offset=capped_offset,
         )
+
+    async def semantic_ranking(
+        self,
+        *,
+        query_vector: Sequence[float],
+        limit: int,
+        scope: SearchScope = SearchScope.LITERARY,
+        library_branch_codes: list[str] | None = None,
+    ) -> tuple[RankedRecord, ...]:
+        """The first `limit` records of `semantic_search`, without reading their data."""
+        vector = list(query_vector)
+        if not vector:
+            return ()
+        capped_limit = max(1, min(limit, _MAX_SEARCH_LIMIT))
+        deciding, _, _ = await self._nearest_for_page(
+            vector,
+            limit=capped_limit,
+            offset=0,
+            scope=scope,
+            library_branch_codes=library_branch_codes,
+        )
+        if not deciding:
+            return ()
+        stmt = _by_distance(_ranked_columns(), deciding).limit(capped_limit)
+        return _ranked(await self._session.execute(stmt))
+
+    async def _nearest_for_page(
+        self,
+        vector: list[float],
+        *,
+        limit: int,
+        offset: int,
+        scope: SearchScope,
+        library_branch_codes: list[str] | None,
+    ) -> tuple[list[tuple[UUID, float]], int, int]:
+        """The (id, distance) pairs that decide a page, the page's offset within
+        them, and the search's total."""
+        distance = cosine_distance_to(vector)
+        nearest_q = select(BibliographicRecordModel.id, distance.label("distance")).where(
+            BibliographicRecordModel.embedding.is_not(None)
+        )
+        nearest_q = self._apply_library_scope(
+            self._apply_scope(nearest_q, scope), library_branch_codes
+        )
+        await prepare_index_walk(self._session, ef_search=self._knn_ef_search)
+
+        # The (id, distance) pairs come back to the process, which hands the
+        # rows that can appear in this page to the page query as a VALUES list.
+        asked = neighbours_to_ask(offset=offset, limit=limit, pool=self._knn_pool)
+        while True:
+            nearest_rows = [
+                (row.id, float(row.distance))
+                for row in await self._session.execute(
+                    nearest_q.order_by(distance.asc()).limit(asked)
+                )
+            ]
+            if asked == self._knn_pool or not tie_crosses_the_cut(
+                nearest_rows, offset=offset, limit=limit, asked=asked
+            ):
+                break
+            asked = min(self._knn_pool, asked * 2)
+        total = len(nearest_rows) if len(nearest_rows) < asked else self._knn_pool
+        deciding, page_offset = rows_deciding_page(nearest_rows, offset=offset, limit=limit)
+        return deciding, page_offset, total
 
     async def similar_to(
         self,
@@ -762,6 +794,50 @@ class PostgresCatalogReadRepository:
                 )
             )
         return tuple(summaries)
+
+
+def _tsquery(query: str) -> ColumnElement[Any]:
+    """`plainto_tsquery` takes the reader's text safely: it has no operators."""
+    return func.plainto_tsquery("spanish_unaccent", query)
+
+
+def _by_text_rank[S: Select[Any]](stmt: S, query: str) -> S:
+    """D16: the text rank drives the order, and relevance only breaks its ties
+    (ts_rank_cd gives many), so a stronger match is never displaced."""
+    return _join_relevance(stmt).order_by(
+        func.ts_rank_cd(BibliographicRecordModel.fts, _tsquery(query)).desc(),
+        RecordRelevanceModel.score.desc(),
+        BibliographicRecordModel.titn.asc(),
+    )
+
+
+def _by_distance[S: Select[Any]](stmt: S, neighbours: list[tuple[UUID, float]]) -> S:
+    """D16: cosine distance drives the order; relevance only breaks ties."""
+    nearest = (
+        values(column("id", PG_UUID), column("distance", Double), name="nearest")
+        .data(neighbours)
+        .alias("nearest")
+    )
+    return _join_relevance(
+        stmt.join(nearest, nearest.c.id == BibliographicRecordModel.id)
+    ).order_by(
+        nearest.c.distance.asc(),
+        RecordRelevanceModel.score.desc(),
+        BibliographicRecordModel.titn.asc(),
+    )
+
+
+def _ranked_columns() -> Select[Any]:
+    return select(
+        BibliographicRecordModel.id, BibliographicRecordModel.titn, RecordRelevanceModel.score
+    ).select_from(BibliographicRecordModel)
+
+
+def _ranked(rows: Iterable[Row[Any]]) -> tuple[RankedRecord, ...]:
+    return tuple(
+        RankedRecord(record_id=row.id, titn=row.titn, relevance_score=float(row.score))
+        for row in rows
+    )
 
 
 def _join_relevance[S: Select[Any]](stmt: S) -> S:

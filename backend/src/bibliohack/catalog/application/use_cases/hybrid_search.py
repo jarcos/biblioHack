@@ -9,8 +9,8 @@ lists compounds. The constant k=60 is the original RRF paper's default and
 deliberately not tunable here — sensitivity to it is low.
 
 Mechanics: both rankers contribute a fixed candidate pool (top-`_POOL` each,
-offset 0); fusion happens in process over the summaries' TITNs; the requested
-page is then sliced out of the fused list. Consequences worth knowing:
+offset 0); fusion happens in process over ids; the requested page is then sliced
+out of the fused list, and only its records are read. Consequences worth knowing:
 
 - `total` is the size of the *fused candidate pool* (at most 2·_POOL), not the
   corpus-wide match count — hybrid pagination is bounded by the pool. Deep
@@ -33,7 +33,7 @@ import structlog
 from bibliohack.catalog.domain.literary_profile import SearchScope
 
 if TYPE_CHECKING:
-    from bibliohack.catalog.application.dto import CatalogRecordSummary, SearchPage
+    from bibliohack.catalog.application.dto import RankedRecord, SearchPage
     from bibliohack.catalog.application.ports import Embedder
 
 _POOL = 50  # candidates contributed by each ranker
@@ -66,31 +66,29 @@ class HybridSearch:
 
         # Embedding needs no DB session, so it overlaps the keyword query.
         embed_task = asyncio.create_task(self._embed_or_none(cleaned))
-        keyword_page: SearchPage = await self._read_repo.search(  # type: ignore[attr-defined]
+        by_word: tuple[RankedRecord, ...] = await self._read_repo.keyword_ranking(  # type: ignore[attr-defined]
             query=query,
             limit=_POOL,
-            offset=0,
             scope=scope,
             library_branch_codes=library_branch_codes,
         )
         vector = await embed_task
 
-        semantic_items: tuple[CatalogRecordSummary, ...] = ()
+        by_meaning: tuple[RankedRecord, ...] = ()
         if vector:
-            semantic_page: SearchPage = await self._read_repo.semantic_search(  # type: ignore[attr-defined]
+            by_meaning = await self._read_repo.semantic_ranking(  # type: ignore[attr-defined]
                 query_vector=vector,
-                query=query,
                 limit=_POOL,
-                offset=0,
                 scope=scope,
                 library_branch_codes=library_branch_codes,
             )
-            semantic_items = semantic_page.items
 
-        fused = _rrf_fuse(keyword_page.items, semantic_items)
+        fused = _rrf_fuse(by_word, by_meaning)
+        ids = [record.record_id for record in fused[offset : offset + limit]]
+        summaries = await self._read_repo.summaries_by_record_ids(ids)  # type: ignore[attr-defined]
         return SearchPage(
             query=query,
-            items=tuple(fused[offset : offset + limit]),
+            items=tuple(summaries[rid] for rid in ids if rid in summaries),
             total=len(fused),
             limit=limit,
             offset=offset,
@@ -111,9 +109,9 @@ class HybridSearch:
 
 
 def _rrf_fuse(
-    *rankings: tuple[CatalogRecordSummary, ...],
-) -> list[CatalogRecordSummary]:
-    """Reciprocal Rank Fusion over ranked summary lists, deduped by TITN.
+    *rankings: tuple[RankedRecord, ...],
+) -> list[RankedRecord]:
+    """Reciprocal Rank Fusion over ranked lists, deduped by TITN.
 
     The fused RRF score drives the order; ties break on best single-list rank,
     then on catalogue `relevance_score` (D16 — relevance only breaks near-ties,
@@ -121,7 +119,7 @@ def _rrf_fuse(
     """
     scores: dict[int, float] = {}
     best_rank: dict[int, int] = {}
-    first_seen: dict[int, CatalogRecordSummary] = {}
+    first_seen: dict[int, RankedRecord] = {}
     for ranking in rankings:
         for rank, item in enumerate(ranking, start=1):
             scores[item.titn] = scores.get(item.titn, 0.0) + 1.0 / (_RRF_K + rank)

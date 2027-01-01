@@ -88,7 +88,7 @@ Each one comes from an [incident](../operations/incidents.md) or a measurement.
 ## Migrations
 
 Alembic revisions are in `backend/alembic/versions`, one per schema change. The
-current head is `20261213_0029`.
+current head is `20270101_0030`.
 
 - **Blocking** revisions run inside the deploy job.
 - **Online** revisions (`ONLINE = True`) only build or drop indexes
@@ -109,6 +109,15 @@ neighbour a query returns**: it takes the distance from the row, not from the in
 even if the query doesn't select it. That is about two random reads of 13 ms each from
 the NAS's disks, so ask for as few neighbours as possible. `prewarm` also loads the
 index of that TOAST (58 MB), which was a third of those reads.
+
+**Keyword search** reads the relevance of every record tied in rank. The primary key of
+`record_relevance` carries the score (`INCLUDE`), so that index is all it reads, not the
+731 MB table. This works while the visibility map is up to date: the nightly recompute
+rewrites every row, and autovacuum repairs the map a few minutes later. `prewarm` loads
+that index, the text index and the scope index (290 MB).
+
+In all, `prewarm` loads 4.9 GB. The other 1.1 GB of `shared_buffers` holds what
+searches use most, mainly `copies` and its indexes (1.4 GB), which don't fit whole.
 
 When the index grows, `shared_buffers` has to grow with it, which is why the
 embedding job runs at a low daily rate.

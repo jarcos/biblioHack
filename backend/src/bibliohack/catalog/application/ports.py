@@ -523,6 +523,24 @@ class CatalogReadRepository(Protocol):
         """
         ...
 
+    async def keyword_ranking(
+        self, *, query: str, limit: int
+    ) -> object:  # tuple[RankedRecord, ...]
+        """The first `limit` records of `search`, in its order, without their data."""
+        ...
+
+    async def semantic_ranking(
+        self, *, query_vector: Sequence[float], limit: int
+    ) -> object:  # tuple[RankedRecord, ...]
+        """The first `limit` records of `semantic_search`, likewise."""
+        ...
+
+    async def summaries_by_record_ids(
+        self, record_ids: Sequence[object]
+    ) -> object:  # dict[object, CatalogRecordSummary]
+        """What a list shows of each record, by record id."""
+        ...
+
     async def similar_to(
         self, titn: Titn, *, limit: int = 8
     ) -> object:  # tuple[CatalogRecordSummary, ...]

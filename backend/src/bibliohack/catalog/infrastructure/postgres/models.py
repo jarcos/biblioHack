@@ -167,6 +167,9 @@ class RecordRelevanceModel(Base):
     relevance-default /browse walk `ix_record_relevance_score` instead of
     sorting the whole catalogue.
 
+    The primary key's index carries the score too (`INCLUDE`, migration 0030), so
+    a search reads it without touching the table.
+
     `score` ∈ [0,1] is the blended rank key; `components` holds the
     per-component sub-scores; `updated_at` is NULL until the first recompute
     scores the record (the Grafana coverage panel counts non-NULL).

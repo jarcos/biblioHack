@@ -7,11 +7,17 @@ and the degrade-to-keyword path when the embedder errors.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+from uuid import UUID
+
 import pytest
 
-from bibliohack.catalog.application.dto import CatalogRecordSummary, SearchPage
+from bibliohack.catalog.application.dto import CatalogRecordSummary, RankedRecord
 from bibliohack.catalog.application.use_cases.hybrid_search import HybridSearch, _rrf_fuse
 from bibliohack.catalog.domain.literary_profile import SearchScope
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,11 +34,15 @@ def _summary(titn: int, *, relevance_score: float = 0.0) -> CatalogRecordSummary
     )
 
 
+def _ranked(titn: int, *, relevance_score: float = 0.0) -> RankedRecord:
+    return RankedRecord(record_id=UUID(int=titn), titn=titn, relevance_score=relevance_score)
+
+
 async def test_rrf_breaks_equal_fusion_ties_by_relevance() -> None:
     """D16: when two records earn the same RRF score at the same best rank,
     the higher catalogue relevance_score wins (it only breaks the tie)."""
-    low = _summary(10, relevance_score=0.2)
-    high = _summary(20, relevance_score=0.8)
+    low = _ranked(10, relevance_score=0.2)
+    high = _ranked(20, relevance_score=0.8)
     # Each appears once, at rank 1 of its own list → identical RRF score and
     # best_rank, so only relevance can order them.
     fused = _rrf_fuse((low,), (high,))
@@ -72,38 +82,35 @@ class _FakeReadRepo:
         self._semantic = semantic_titns
         self.search_calls: list[dict[str, object]] = []
         self.semantic_calls: list[dict[str, object]] = []
+        self.summarised: list[list[object]] = []
+        self.gone: set[int] = set()
 
-    async def search(
+    async def keyword_ranking(
         self,
         *,
         query: str,
-        limit: int = 20,
-        offset: int = 0,
+        limit: int,
         scope: SearchScope = SearchScope.LITERARY,
         library_branch_codes: list[str] | None = None,
-    ) -> SearchPage:
+    ) -> tuple[RankedRecord, ...]:
         self.search_calls.append(
             {
                 "query": query,
                 "limit": limit,
-                "offset": offset,
                 "scope": scope,
                 "library_branch_codes": library_branch_codes,
             }
         )
-        items = tuple(_summary(t) for t in self._keyword)
-        return SearchPage(query=query, items=items, total=len(items), limit=limit, offset=offset)
+        return tuple(_ranked(t) for t in self._keyword)
 
-    async def semantic_search(
+    async def semantic_ranking(
         self,
         *,
         query_vector: object,
-        query: str = "",
-        limit: int = 20,
-        offset: int = 0,
+        limit: int,
         scope: SearchScope = SearchScope.LITERARY,
         library_branch_codes: list[str] | None = None,
-    ) -> SearchPage:
+    ) -> tuple[RankedRecord, ...]:
         self.semantic_calls.append(
             {
                 "query_vector": query_vector,
@@ -112,8 +119,17 @@ class _FakeReadRepo:
                 "library_branch_codes": library_branch_codes,
             }
         )
-        items = tuple(_summary(t) for t in self._semantic)
-        return SearchPage(query=query, items=items, total=len(items), limit=limit, offset=offset)
+        return tuple(_ranked(t) for t in self._semantic)
+
+    async def summaries_by_record_ids(
+        self, record_ids: Sequence[object]
+    ) -> dict[object, CatalogRecordSummary]:
+        self.summarised.append(list(record_ids))
+        return {
+            rid: _summary(rid.int)
+            for rid in record_ids
+            if isinstance(rid, UUID) and rid.int not in self.gone
+        }
 
 
 async def test_record_ranked_by_both_lists_wins() -> None:
@@ -188,3 +204,24 @@ async def test_library_scope_threads_through_to_both_rankers() -> None:
 
     assert repo.search_calls[0]["library_branch_codes"] == ["AL03", "AL04"]
     assert repo.semantic_calls[0]["library_branch_codes"] == ["AL03", "AL04"]
+
+
+async def test_only_the_records_of_the_page_are_prepared() -> None:
+    """Authors, copies and covers of up to 100 candidates were read to show 20:
+    some 2.4 s from disk per 50 records (NAS, 2027-01-01)."""
+    repo = _FakeReadRepo(keyword_titns=[1, 2, 3, 4], semantic_titns=[5, 6])
+    page = await HybridSearch(read_repo=repo, embedder=_FakeEmbedder()).execute(
+        query="x", limit=2, offset=1
+    )
+
+    assert repo.summarised == [[UUID(int=i.titn) for i in page.items]]
+    assert len(page.items) == 2
+    assert page.total == 6
+
+
+async def test_a_record_deleted_meanwhile_is_left_out() -> None:
+    repo = _FakeReadRepo(keyword_titns=[1, 2], semantic_titns=[])
+    repo.gone = {1}
+    page = await HybridSearch(read_repo=repo, embedder=_FakeEmbedder()).execute(query="x")
+
+    assert [item.titn for item in page.items] == [2]

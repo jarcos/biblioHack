@@ -857,6 +857,40 @@ async def test_semantic_pages_through_a_tie_without_repeating_or_losing_records(
         await engine.dispose()
 
 
+async def test_the_rankings_hybrid_fuses_keep_the_order_of_each_search(
+    applied_db: str, embedded: None
+) -> None:
+    engine = create_async_engine(applied_db, future=True)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            await session.execute(
+                text(
+                    "UPDATE record_relevance SET score = 0.9 WHERE record_id = "
+                    "(SELECT id FROM bibliographic_records WHERE titn = 2)"
+                )
+            )
+            repo = PostgresCatalogReadRepository(session)
+            vector = [1.0] + [0.0] * (_DIM - 1)
+
+            by_meaning = await repo.semantic_ranking(
+                query_vector=vector, limit=50, scope=SearchScope.ALL
+            )
+            page = await repo.semantic_search(query_vector=vector, scope=SearchScope.ALL)
+            assert [r.titn for r in by_meaning] == [i.titn for i in page.items] == [1, 2, 3]
+            assert by_meaning[1].relevance_score == 0.9
+
+            by_word = await repo.keyword_ranking(query="soledad", limit=50, scope=SearchScope.ALL)
+            found = await repo.search(query="soledad", scope=SearchScope.ALL)
+            assert [r.titn for r in by_word] == [i.titn for i in found.items]
+            assert by_word
+
+            assert await repo.semantic_ranking(query_vector=[], limit=50) == ()
+            assert await repo.keyword_ranking(query="  ", limit=50) == ()
+            await session.rollback()
+    finally:
+        await engine.dispose()
+
+
 async def test_semantic_fills_the_page_when_scope_hides_the_nearest(
     applied_db: str, embedded: None
 ) -> None:

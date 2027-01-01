@@ -124,3 +124,13 @@ async def test_a_table_without_toast_is_reported_and_doesnt_stop_the_rest() -> N
     ).execute()
 
     assert report.message == 'prewarmed a (1 MB); failed t: table "t" has no TOAST index'
+
+
+def test_what_a_keyword_search_reads_is_hot() -> None:
+    """Cold, a new word took 0.7-15 s: the relevance of each tie, the text index
+    and, for a common word, the scope index (NAS, 2027-01-01)."""
+    assert {
+        "record_relevance_pkey",
+        "ix_bibliographic_records_fts",
+        "ix_bibliographic_records_scope",
+    } <= set(HOT_INDEXES)

@@ -11,6 +11,10 @@ search results — same identity, fewer fields, cheaper to load.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +138,15 @@ class AuthorCount:
 
     name: str
     records: int
+
+
+@dataclass(frozen=True, slots=True)
+class RankedRecord:
+    """A record's place in a ranking, before anything about it is read."""
+
+    record_id: UUID
+    titn: int
+    relevance_score: float
 
 
 @dataclass(frozen=True, slots=True)

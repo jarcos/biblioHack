@@ -33,7 +33,7 @@ visit after a deploy doesn't wait.
 | --- | --- |
 | `keyword` | Postgres full text in Spanish, ignoring accents, over title and authors |
 | `semantic` | Embeds the query and pages through the 200 nearest records. `total` is 200 until the results run out |
-| `hybrid` | Joins the top 50 of each with Reciprocal Rank Fusion (k = 60) |
+| `hybrid` | Joins the top 50 of each with Reciprocal Rank Fusion (k = 60), then reads only the records of the page |
 
 If the embedding provider fails, `semantic` and `hybrid` answer with keyword
 results. Relevance only breaks ties: the query decides the order. So a semantic page

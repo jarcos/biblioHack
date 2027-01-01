@@ -51,21 +51,16 @@ planned milestones up to the full crawl are done.</p>
 </tr>
 <tr>
 <td>Database schema</td>
-<td><code>20261213_0029</code></td>
+<td><code>20270101_0030</code></td>
 </tr>
 </tbody>
 </table>
 <h2 id="next">Next</h2>
 <ol>
-<li><strong>Keyword search is slow the first time</strong>: 0.5–4 s for a new word, 15 s for a very
-   common one, against 0.02–0.5 s when repeated. To break ties by relevance it reads
-   <code>record_relevance</code> from disk, one record at a time, and a common word also reads
-   <code>ix_bibliographic_records_scope</code>. Proposed: an index on <code>record_relevance</code> that
-   includes the score, and loading it, the text index and the scope index with
-   <code>ops prewarm</code>.</li>
 <li><strong>Publish chat and recommendations P2–P4.</strong> Developed apart, not on <code>main</code>. Before
    that: review the new <code>/privacy</code> text, choose a paid model for the chat, and try it with
-   a real model. It brings migrations <code>0030</code> and <code>0031</code>, so the crawler must be rebuilt.
+   a real model. It brings two migrations, numbered <code>0030</code> and <code>0031</code>
+   on its branch: they must be renumbered after the current head, and the crawler rebuilt.
    <a href="search-and-recommendations.html#next-closing-the-loop">Design</a>.</li>
 <li><strong>Retry temporary crawl failures.</strong> <code>ScrapeOneTask</code> sets <code>next_retry_at</code>, but the
    worker only claims <code>discovered</code> tasks, so an OPAC hiccup becomes a permanent failure.</li>

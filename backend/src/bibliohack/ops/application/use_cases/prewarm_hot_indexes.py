@@ -26,6 +26,12 @@ HOT_INDEXES: tuple[str, ...] = (
     # cold after it (3.3 ms per probe from disk, 2026-12-13). ~1 GB together.
     "copy_latest_status",
     "pk_copy_latest_status",
+    # A search reads the relevance of every record tied in rank, from this
+    # index alone (0030); a common word also reads the scope index. Cold, a new
+    # word took 0.7-15 s (NAS, 2027-01-01). Some 290 MB the three.
+    "record_relevance_pkey",
+    "ix_bibliographic_records_fts",
+    "ix_bibliographic_records_scope",
 )
 
 # Every neighbour a KNN returns reads its full vector from TOAST, through the
