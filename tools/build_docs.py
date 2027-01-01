@@ -24,11 +24,12 @@ from jinja2 import Template
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 SITE = DOCS / "site"
+INDEX = DOCS / "README.md"
 TEMPLATE = Template((ROOT / "tools" / "doc_template.html").read_text(encoding="utf-8"))
 
 # (source_md, output_html, nav_label) — order defines the nav crumbs.
 PAGES: list[tuple[pathlib.Path, str, str]] = [
-    (DOCS / "README.md", "index.html", "Start"),
+    (INDEX, "index.html", "Start"),
     (DOCS / "architecture" / "overview.md", "overview.html", "System overview"),
     (DOCS / "architecture" / "data-model.md", "data-model.html", "Data model"),
     (DOCS / "architecture" / "catalogue-ingest.md", "catalogue-ingest.html", "Catalogue ingest"),
@@ -55,11 +56,8 @@ PAGES: list[tuple[pathlib.Path, str, str]] = [
 
 # Not part of the site, but their links are checked too.
 ALSO_CHECKED = [
-    ROOT / "README.md",
-    ROOT / "AGENTS.md",
-    ROOT / "CLAUDE.md",
-    ROOT / "backend" / "README.md",
-    ROOT / "frontend" / "README.md",
+    *sorted(ROOT.glob("*.md")),
+    *(ROOT / folder / INDEX.name for folder in ("backend", "frontend")),
 ]
 
 MD_EXTENSIONS = ["tables", "fenced_code", "attr_list", "sane_lists", "toc"]
@@ -115,6 +113,7 @@ def build() -> int:
             stale.unlink()
             print(f"  removed {stale.relative_to(ROOT)}")
     shutil.copyfile(DOCS / "favicon.svg", SITE / "favicon.svg")
+    shutil.copyfile(ROOT / "tools" / "doc_style.css", SITE / "style.css")
     print(f"Built {len(PAGES)} pages into {SITE.relative_to(ROOT)}/")
     return 0
 
