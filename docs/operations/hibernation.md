@@ -60,7 +60,8 @@ Order, as the script runs it (each is a `STEP n:` line):
 1. **measure** — `docker stats`, `free -m`, `uptime` into `.hibernation/`.
 2. **backup** — `pg_dump -Fc` to `/volume1/docker/db-backup/`, then
    `pg_restore --list` must list entries or the script aborts. (`--skip-backup`
-   exists; don't use it for the first hibernation.)
+   exists; don't use it for the first hibernation.) The nightly copies are separate and
+   the script doesn't pause them: see [Backups](production.md#pausing-and-resuming).
 3. **crawler** — `docker update --restart=no`, then **SIGTERM** to the container.
    PID 1 is `supercronic`: it stops scheduling and waits for the job in flight
    (a worker run takes up to ~100 min: `WORKER_TIMEOUT` 6000 s), then exits. The
@@ -131,6 +132,10 @@ Acceptance after wake up, by hand:
   so allow ~15 min before judging `BiblioMetricasDeSaludObsoletas`).
 - The «datos congelados» banner is gone.
 - The Grafana crawl dashboard shows new activity.
+- **The nightly copies are on**: `PROYECTOS_HIBERNADOS` is empty in
+  `/volume1/docker/db-backup/.env` and, the next morning, `dumps/cron.log` says
+  `bibliohack  OK`. `make wake` doesn't do it:
+  [Backups](production.md#pausing-and-resuming).
 
 ## 5. Traps
 

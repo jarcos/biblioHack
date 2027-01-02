@@ -122,6 +122,86 @@ bounce, Mailgun blocks that address until it is removed from its list.
 
 ## Backups
 
-`pg_dump` copies go to `/volume1/docker/db-backup`; hibernating always makes one first.
-Restoring was rehearsed on 2026-08-28: it needs `shm_size: 2gb`, or the vector index
-fails to build **without stopping the load**. After restoring, count the indexes too.
+The `db-backup` container copies every database on the NAS. It is shared with other
+projects, so its code is not in this repository: it lives in
+`/volume1/docker/db-backup`, and its log is `dumps/cron.log` there.
+
+| Copy | When | Kept |
+| --- | --- | --- |
+| On the NAS, `dumps/bibliohack/` | Every night at 03:30, about 30 minutes | 14 days, never fewer than 3 |
+| Cloudflare R2, encrypted | Once a week, after the nightly dump | 1 |
+| On the NAS, `bibliohack-hibernate-*.dump` | Each time the system hibernates | Until deleted by hand |
+
+- The upload to R2 is downloaded and compared in full before the previous copy is deleted.
+- R2 has no spending cap: above a monthly average of 10 GB it charges. The script refuses
+  to upload a dump over 8.5 GB. On 2027-01-01 it was 6.3 GB, about 70 % of it embeddings.
+- **The copies in R2 can't be opened without `rclone.conf`**, which holds the encryption
+  password. José keeps a copy outside the NAS. If the file changes, that copy must too.
+- `CopiaObsoleta` fires after 36 hours without a dump and `CopiaExternaObsoleta` after 8.5
+  days without an upload. Both read `textfile/backup_*.prom`: **without those files there
+  is no alert**.
+
+### Pausing and resuming
+
+`PROYECTOS_HIBERNADOS` in `/volume1/docker/db-backup/.env` lists the projects that are not
+copied. `make hibernate` and `make wake` don't touch it. To resume:
+
+1. Leave it empty: `PROYECTOS_HIBERNADOS=`
+2. Move the files of biblioHack in `textfile/hibernado/` back to `textfile/`.
+3. Recreate the container, or it keeps the old value:
+   `cd /volume1/docker/db-backup && docker compose up -d`
+4. The next morning, `cron.log` must say `bibliohack  OK`.
+
+A copy on demand, of every project: `docker exec db-backup /usr/local/bin/backup.sh`.
+
+### Restoring
+
+Rehearsed from R2 on 2027-01-02, in a temporary container: 24 minutes for the data and
+1 h 53 min for the vector index. Production was not touched. Always restore into an empty
+database, never over the live one.
+
+1. Start an empty Postgres from the production image, without network. The NAS's kernel
+   rejects `--cpus`.
+
+   ```sh
+   docker run -d --name bibliohack-restore --network none \
+     --cpuset-cpus 2,3 --memory 5g --shm-size 3g \
+     -e POSTGRES_USER=bibliohack -e POSTGRES_DB=empty -e POSTGRES_HOST_AUTH_METHOD=trust \
+     "$(docker inspect bibliohack-postgres --format '{{.Image}}')" \
+     postgres -c shared_buffers=1GB -c shared_preload_libraries=timescaledb
+   ```
+
+2. Prepare the database. TimescaleDB has to know that a restore is coming.
+
+   ```sh
+   PSQL="docker exec -i bibliohack-restore psql -h 127.0.0.1 -U bibliohack"
+   $PSQL -d empty -c 'create database bibliohack template template0'
+   $PSQL -d bibliohack -c 'create extension timescaledb' -c 'select timescaledb_pre_restore()'
+   ```
+
+3. Load the dump, leaving the vector index for later. For a copy on the NAS, replace the
+   `rclone` command with `cat /dumps/bibliohack/<file>`.
+
+   ```sh
+   docker exec db-backup rclone --config /rclone/rclone.conf lsf r2crypt:bibliohack
+   docker exec db-backup rclone --config /rclone/rclone.conf cat r2crypt:bibliohack/<file> \
+     | gunzip | LC_ALL=C grep -a -v '^CREATE INDEX ix_bibrec_embedding_hnsw_half ' \
+     | $PSQL -d bibliohack -q -o /dev/null
+   $PSQL -d bibliohack -c 'select timescaledb_post_restore()' -c 'analyze'
+   ```
+
+   One error is expected: `unrecognized configuration parameter "transaction_timeout"`. The
+   dump comes from a newer `pg_dump` than the server.
+
+4. Build the vector index. It needs shared memory, or it fails **without stopping
+   anything**; that is why the container has `--shm-size 3g`.
+
+   ```sql
+   SET maintenance_work_mem = '2800MB';
+   CREATE INDEX ix_bibrec_embedding_hnsw_half ON bibliographic_records
+     USING hnsw ((embedding::halfvec(1024)) halfvec_cosine_ops);
+   ```
+
+5. Count the rows, not the tables, and the indexes too; none may be invalid
+   (`select count(*) from pg_index where not indisvalid`).
+6. After a rehearsal, delete the container: `docker rm -f -v bibliohack-restore`.

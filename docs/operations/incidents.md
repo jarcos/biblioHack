@@ -6,6 +6,17 @@ tagline: "What broke, why, and the rule each one left"
 Newest first. The rules are also where they apply: `AGENTS.md`,
 [Deployment](deployment.md) and [Data model](../architecture/data-model.md#rules-for-queries).
 
+## 2026-12-14 → 2027-01-01 · No copy outside the NAS, unnoticed
+
+The dump had grown to 6 GB and no longer fitted in the free 10 GB of the outside storage,
+so each upload was skipped from 2026-12-16 on. On 2026-12-28 the copies were paused by
+hand for the hibernation, and their metrics set aside, which also silenced the alerts.
+`make wake` resumed neither: the live system had no new copy, on the NAS or outside, until
+José asked on 2027-01-01. No data was lost.
+
+**Rules.** What is paused by hand has to be on the wake-up checklist. Switching off a
+metric switches off its alert. Storage with a fixed limit needs a check of growth.
+
 ## 2026-12-19 → 12-30 · Catalogue down for 11 days, unnoticed
 
 The NAS changed its LAN address, `NAS_BIND_IP` kept the old one and Postgres couldn't

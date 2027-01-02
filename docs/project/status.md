@@ -1,7 +1,7 @@
 ---
 title: "biblioHack — Status"
 h1: "Status"
-tagline: "What runs by itself, what is next, what is deferred — 1 January 2027"
+tagline: "What runs by itself, what is next, what is deferred — 2 January 2027"
 ---
 Every change to the project updates this page: when something is done, its line moves to
 [History](history.md). The live figures are in the crawl dashboard in Grafana.
@@ -17,6 +17,7 @@ planned milestones up to the full crawl are done.
 | With embedding | about 900,000, 52 % (2026-12-31), 500 more a day |
 | Libraries with coordinates | 571 of 573 |
 | Database schema | `20270101_0031` |
+| Backups | Nightly on the NAS, weekly outside it; [restore rehearsed](../operations/production.md#restoring) on 2027-01-02 |
 
 ## Next
 
@@ -34,8 +35,6 @@ planned milestones up to the full crawl are done.
 
 From the architecture review of 2027-01-01:
 
-- **A copy of the database outside the NAS.** The documented `pg_dump` copies are on the
-  same machine as the database. The availability history can't be crawled again.
 - **Remove MinIO.** Nothing uses it, and it takes up to 1 GB of memory and two open ports
   on the LAN.
 - **A database user for the API without ownership.** The API, the crawler and the
@@ -47,7 +46,8 @@ From the measurements of semantic search of the same day:
 
 - **Moving the database to the NAS's SSD volume.** What is left of a new search's time is
   random reads from the hard disks, 13 ms each: the vectors of the page, its relevance and
-  its authors. The SSD is a single disk, so it needs the copy outside the NAS first.
+  its authors. The SSD is a single disk. The copy outside the NAS that this
+  needed [exists now](../operations/production.md#backups), but it is weekly.
 
 Also open:
 

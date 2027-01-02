@@ -30,6 +30,8 @@ One line each. The detail is in the commits; outages are in
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | Full restore rehearsed from the copy in Cloudflare R2; the procedure is in the runbook |
+| 2027-01-01 | Nightly copies resumed after the hibernation; the copy outside the NAS goes to Cloudflare R2, weekly |
 | 2027-01-01 | Drawn covers fit the title whole at every size, from the search results to the record page |
 | 2027-01-01 | Recommendations: the list is filled again, and leaves out books read in another language; cards show the title alone |
 | 2027-01-01 | Recommendations: two books per author at most, better written reasons; the cover of a collection no longer stands for its volumes |

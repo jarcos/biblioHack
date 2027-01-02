@@ -112,7 +112,8 @@ silenced: with the alerts off, they are the only ones that would notice an outag
 <li><strong>measure</strong> — <code>docker stats</code>, <code>free -m</code>, <code>uptime</code> into <code>.hibernation/</code>.</li>
 <li><strong>backup</strong> — <code>pg_dump -Fc</code> to <code>/volume1/docker/db-backup/</code>, then
    <code>pg_restore --list</code> must list entries or the script aborts. (<code>--skip-backup</code>
-   exists; don't use it for the first hibernation.)</li>
+   exists; don't use it for the first hibernation.) The nightly copies are separate and
+   the script doesn't pause them: see <a href="production.html#pausing-and-resuming">Backups</a>.</li>
 <li><strong>crawler</strong> — <code>docker update --restart=no</code>, then <strong>SIGTERM</strong> to the container.
    PID 1 is <code>supercronic</code>: it stops scheduling and waits for the job in flight
    (a worker run takes up to ~100 min: <code>WORKER_TIMEOUT</code> 6000 s), then exits. The
@@ -179,6 +180,10 @@ docker exec bibliohack-postgres psql -U bibliohack -tAc &quot;select count(*) fr
   so allow ~15 min before judging <code>BiblioMetricasDeSaludObsoletas</code>).</li>
 <li>The «datos congelados» banner is gone.</li>
 <li>The Grafana crawl dashboard shows new activity.</li>
+<li><strong>The nightly copies are on</strong>: <code>PROYECTOS_HIBERNADOS</code> is empty in
+  <code>/volume1/docker/db-backup/.env</code> and, the next morning, <code>dumps/cron.log</code> says
+  <code>bibliohack  OK</code>. <code>make wake</code> doesn't do it:
+  <a href="production.html#pausing-and-resuming">Backups</a>.</li>
 </ul>
 <h2 id="5-traps">5. Traps</h2>
 <ul>

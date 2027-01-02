@@ -175,9 +175,102 @@ If <code>embed</code> or <code>rewrite</code> do, it is the provider.</p>
 <p><strong>No one gets email.</strong> Accounts and alerts share the same Mailgun account (EU). After a
 bounce, Mailgun blocks that address until it is removed from its list.</p>
 <h2 id="backups">Backups</h2>
-<p><code>pg_dump</code> copies go to <code>/volume1/docker/db-backup</code>; hibernating always makes one first.
-Restoring was rehearsed on 2026-08-28: it needs <code>shm_size: 2gb</code>, or the vector index
-fails to build <strong>without stopping the load</strong>. After restoring, count the indexes too.</p>
+<p>The <code>db-backup</code> container copies every database on the NAS. It is shared with other
+projects, so its code is not in this repository: it lives in
+<code>/volume1/docker/db-backup</code>, and its log is <code>dumps/cron.log</code> there.</p>
+<table>
+<thead>
+<tr>
+<th>Copy</th>
+<th>When</th>
+<th>Kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>On the NAS, <code>dumps/bibliohack/</code></td>
+<td>Every night at 03:30, about 30 minutes</td>
+<td>14 days, never fewer than 3</td>
+</tr>
+<tr>
+<td>Cloudflare R2, encrypted</td>
+<td>Once a week, after the nightly dump</td>
+<td>1</td>
+</tr>
+<tr>
+<td>On the NAS, <code>bibliohack-hibernate-*.dump</code></td>
+<td>Each time the system hibernates</td>
+<td>Until deleted by hand</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The upload to R2 is downloaded and compared in full before the previous copy is deleted.</li>
+<li>R2 has no spending cap: above a monthly average of 10 GB it charges. The script refuses
+  to upload a dump over 8.5 GB. On 2027-01-01 it was 6.3 GB, about 70 % of it embeddings.</li>
+<li><strong>The copies in R2 can't be opened without <code>rclone.conf</code></strong>, which holds the encryption
+  password. José keeps a copy outside the NAS. If the file changes, that copy must too.</li>
+<li><code>CopiaObsoleta</code> fires after 36 hours without a dump and <code>CopiaExternaObsoleta</code> after 8.5
+  days without an upload. Both read <code>textfile/backup_*.prom</code>: <strong>without those files there
+  is no alert</strong>.</li>
+</ul>
+<h3 id="pausing-and-resuming">Pausing and resuming</h3>
+<p><code>PROYECTOS_HIBERNADOS</code> in <code>/volume1/docker/db-backup/.env</code> lists the projects that are not
+copied. <code>make hibernate</code> and <code>make wake</code> don't touch it. To resume:</p>
+<ol>
+<li>Leave it empty: <code>PROYECTOS_HIBERNADOS=</code></li>
+<li>Move the files of biblioHack in <code>textfile/hibernado/</code> back to <code>textfile/</code>.</li>
+<li>Recreate the container, or it keeps the old value:
+   <code>cd /volume1/docker/db-backup &amp;&amp; docker compose up -d</code></li>
+<li>The next morning, <code>cron.log</code> must say <code>bibliohack  OK</code>.</li>
+</ol>
+<p>A copy on demand, of every project: <code>docker exec db-backup /usr/local/bin/backup.sh</code>.</p>
+<h3 id="restoring">Restoring</h3>
+<p>Rehearsed from R2 on 2027-01-02, in a temporary container: 24 minutes for the data and
+1 h 53 min for the vector index. Production was not touched. Always restore into an empty
+database, never over the live one.</p>
+<ol>
+<li>Start an empty Postgres from the production image, without network. The NAS's kernel
+   rejects <code>--cpus</code>.</li>
+</ol>
+<p><code>sh
+   docker run -d --name bibliohack-restore --network none \
+     --cpuset-cpus 2,3 --memory 5g --shm-size 3g \
+     -e POSTGRES_USER=bibliohack -e POSTGRES_DB=empty -e POSTGRES_HOST_AUTH_METHOD=trust \
+     "$(docker inspect bibliohack-postgres --format '{{.Image}}')" \
+     postgres -c shared_buffers=1GB -c shared_preload_libraries=timescaledb</code></p>
+<ol start="2">
+<li>Prepare the database. TimescaleDB has to know that a restore is coming.</li>
+</ol>
+<p><code>sh
+   PSQL="docker exec -i bibliohack-restore psql -h 127.0.0.1 -U bibliohack"
+   $PSQL -d empty -c 'create database bibliohack template template0'
+   $PSQL -d bibliohack -c 'create extension timescaledb' -c 'select timescaledb_pre_restore()'</code></p>
+<ol start="3">
+<li>Load the dump, leaving the vector index for later. For a copy on the NAS, replace the
+   <code>rclone</code> command with <code>cat /dumps/bibliohack/&lt;file&gt;</code>.</li>
+</ol>
+<p><code>sh
+   docker exec db-backup rclone --config /rclone/rclone.conf lsf r2crypt:bibliohack
+   docker exec db-backup rclone --config /rclone/rclone.conf cat r2crypt:bibliohack/&lt;file&gt; \
+     | gunzip | LC_ALL=C grep -a -v '^CREATE INDEX ix_bibrec_embedding_hnsw_half ' \
+     | $PSQL -d bibliohack -q -o /dev/null
+   $PSQL -d bibliohack -c 'select timescaledb_post_restore()' -c 'analyze'</code></p>
+<p>One error is expected: <code>unrecognized configuration parameter "transaction_timeout"</code>. The
+   dump comes from a newer <code>pg_dump</code> than the server.</p>
+<ol start="4">
+<li>Build the vector index. It needs shared memory, or it fails <strong>without stopping
+   anything</strong>; that is why the container has <code>--shm-size 3g</code>.</li>
+</ol>
+<p><code>sql
+   SET maintenance_work_mem = '2800MB';
+   CREATE INDEX ix_bibrec_embedding_hnsw_half ON bibliographic_records
+     USING hnsw ((embedding::halfvec(1024)) halfvec_cosine_ops);</code></p>
+<ol start="5">
+<li>Count the rows, not the tables, and the indexes too; none may be invalid
+   (<code>select count(*) from pg_index where not indisvalid</code>).</li>
+<li>After a rehearsal, delete the container: <code>docker rm -f -v bibliohack-restore</code>.</li>
+</ol>
   <footer>Generated by <code>tools/build_docs.py</code> from the canonical Markdown in <code>docs/</code> — do not edit the HTML by hand. · <a href="index.html">Start</a> · Información obtenida del Portal de la Junta de Andalucía.</footer>
 </main>
 </body>
