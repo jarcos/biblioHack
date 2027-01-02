@@ -239,12 +239,14 @@ jobs:
 
       # Regular migrations run here; ones marked ONLINE (index builds
       # CONCURRENTLY) go to a detached container that outlives this job.
-      # See infra/deploy/migrate.sh. compose.sh adds the hibernation overlay
+      # See infra/deploy/migrate.sh. The role the api connects with is created or
+      # corrected before the api is replaced: if that fails, the running one
+      # stays. compose.sh adds the hibernation overlay
       # while the NAS holds a `.hibernating` marker, so a push can't wake it.
       - name: Build, start, and migrate
         run: |
           ssh -i "$HOME/.ssh/ci" -p "$PORT" -o StrictHostKeyChecking=accept-new "$NAS" \
-            "cd $DIR && . infra/deploy/compose.sh && \$DC up -d --build && sleep 6 && sh infra/deploy/migrate.sh"
+            "cd $DIR && . infra/deploy/compose.sh && \$DC build && \$ADMIN bibliohack ops grant-api-access && \$DC up -d && sleep 6 && sh infra/deploy/migrate.sh"
 
       # Not /healthz: it never touches the database, and it said «ok» through
       # eleven days without one (docs/operations/incidents.md).

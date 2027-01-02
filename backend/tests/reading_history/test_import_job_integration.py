@@ -31,6 +31,7 @@ from bibliohack.reading_history.domain.import_job import ImportJobStatus
 from bibliohack.reading_history.infrastructure.postgres.import_job_repository import (
     PostgresImportJobRepository,
 )
+from tests.api_role import as_api, grant_api_access
 
 pytestmark = pytest.mark.integration
 
@@ -68,6 +69,10 @@ async def applied_db(postgres_container: PostgresContainer) -> AsyncIterator[str
 
     get_settings.cache_clear()
     command.upgrade(alembic_cfg, "head")
+    # The worker connects as in production; the tests seed and check as the owner.
+    await grant_api_access(async_url)
+    os.environ["DATABASE_URL"] = as_api(async_url)
+    get_settings.cache_clear()
     yield async_url
 
 

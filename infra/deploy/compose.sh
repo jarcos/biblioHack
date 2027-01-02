@@ -2,6 +2,7 @@
 #
 #   . infra/deploy/compose.sh      # from the project directory
 #   $DC up -d --build              # the main stack (prod + hibernation overlay)
+#   $ADMIN bibliohack ops migrate  # as the owner of the database, then gone
 #   $CDC up -d                     # the crawler
 #
 # While the marker file `.hibernating` exists (its content is the freeze date,
@@ -18,3 +19,5 @@ if [ -f "$HIBERNATION_MARKER" ]; then
   export FROZEN_SINCE
   DC="$DC -f docker-compose.hibernate.yml"
 fi
+# One-off commands that need the owner of the database. The api has no such rights.
+ADMIN="$DC run --rm -T db-admin"

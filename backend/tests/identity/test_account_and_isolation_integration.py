@@ -47,6 +47,7 @@ from bibliohack.reading_history.infrastructure.postgres.shelf_repository import 
     PostgresShelfRepository,
 )
 from bibliohack.shared.infrastructure.ratelimit import RedisRateLimiter
+from tests.api_role import as_api, grant_api_access
 from tests.identity.fakes import (
     AlwaysPassCaptcha,
     FakePasswordHasher,
@@ -88,6 +89,10 @@ async def applied_db(postgres_container: PostgresContainer) -> AsyncIterator[str
 
     _engine_factory_pair.cache_clear()
     command.upgrade(alembic_cfg, "head")
+    # The app connects as in production; the tests seed and check as the owner.
+    await grant_api_access(async_url)
+    os.environ["DATABASE_URL"] = as_api(async_url)
+    get_settings.cache_clear()
     yield async_url
 
 

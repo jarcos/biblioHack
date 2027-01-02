@@ -2,7 +2,7 @@
 # biblioHack — production compose for the Synology NAS ("Home-NAS")
 #
 # This is the PUBLIC-FACING READ + SERVE PLANE only:
-#   postgres + redis + api + import-worker + frontend + minio
+#   postgres + redis + api + import-worker + frontend
 #
 # The crawler runs on the same NAS from docker-compose.crawler.yml, kept apart
 # so its heavy image can't block a deploy. Embeddings are hosted, never local.
@@ -17,9 +17,10 @@
 # CI deploys it on a green push to main. By hand, from /volume1/docker/bibliohack,
 # go through infra/deploy/compose.sh, which respects hibernation:
 #   . infra/deploy/compose.sh && $DC up -d --build
+# and then `sh infra/deploy/migrate.sh`.
 #
 # Requires a populated .env in the same dir (see .env.example) with at least:
-#   POSTGRES_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD, NAS_BIND_IP
+#   POSTGRES_PASSWORD, POSTGRES_API_PASSWORD, NAS_BIND_IP
 # ───────────────────────────────────────────────────────────────
 
 services:
@@ -146,6 +147,7 @@ services:
       retries: 10
 
   api:
+    image: bibliohack-api # named, because db-admin runs it too
     build:
       context: .
       dockerfile: infra/backend.Dockerfile
@@ -160,11 +162,9 @@ services:
       # Construye los cubos de facetas al arrancar: sin esto, el primer
       # «solo disponibles» tras cada deploy esperaba 20-38 s.
       WARM_FACET_CUBES_ON_STARTUP: "true"
-      # El deploy tambien precarga el heap del catalogo (1,2 GB): cabe desde
-      # que shared_buffers son 6 GB; con 4 desalojaba el indice vectorial.
-      PREWARM_CATALOGUE_HEAP: "true"
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
-      DATABASE_URL_SYNC: postgresql+psycopg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
+      # Not the owner: a role that reads everything and writes only readers' data
+      # (backend/src/bibliohack/ops/domain/database_access.py).
+      DATABASE_URL: postgresql+asyncpg://bibliohack_api:${POSTGRES_API_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-bibliohack}
       REDIS_URL: redis://redis:6379/0
       # ───── Identity / auth ─────
       SESSION_COOKIE_SECURE: "true"
@@ -249,7 +249,8 @@ services:
       disable: true # no HTTP surface; the image's healthcheck targets uvicorn
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
+      # The same limited role as the api: it reads files that readers upload.
+      DATABASE_URL: postgresql+asyncpg://bibliohack_api:${POSTGRES_API_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-bibliohack}
       REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:
@@ -285,34 +286,32 @@ services:
     networks:
       - tunnel # so cloudflared can reach http://bibliohack-frontend:4321
 
-  minio:
-    # Provisioned for covers but unused: they are served from the shared folder
-    # /covers (docs/architecture/catalogue-ingest.md, «Covers»).
-    image: minio/minio:latest
-    container_name: bibliohack-minio
-    restart: unless-stopped
-    mem_limit: 1g
-    command: server /data --console-address ":9001"
+  db-admin:
+    # The only service of this stack with the owner's credentials: migrations,
+    # the API's role (`ops grant-api-access`) and the prewarm, which reads
+    # indexes only their owner may read. It runs on demand and exits
+    # (infra/deploy/); the profile keeps `up` from starting it.
+    image: bibliohack-api # the api's own, built by it: never an older copy
+    pull_policy: never
+    profiles: ["admin"]
+    restart: "no"
+    mem_limit: 512m
+    command: ["bibliohack", "ops", "grant-api-access"]
+    healthcheck:
+      disable: true # no HTTP surface; the image's healthcheck targets uvicorn
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
-    volumes:
-      - /volume1/docker/bibliohack/minio:/data
-    ports:
-      # S3 API + console on the LAN only — never exposed via the tunnel.
-      # La IP viene del .env del NAS; ver la nota larga en el servicio
-      # `postgres`. Este contenedor sobrevivió al fallo del 26-08-2026 sólo
-      # porque llevaba 7 semanas corriendo y conservaba el socket de la IP
-      # vieja: en cuanto se reinicie, habría muerto igual.
-      - "${NAS_BIND_IP:?set NAS_BIND_IP in .env — IP LAN del NAS}:9000:9000"
-      - "${NAS_BIND_IP:?set NAS_BIND_IP in .env — IP LAN del NAS}:9001:9001"
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
+      DATABASE_URL_SYNC: postgresql+psycopg://${POSTGRES_USER:-bibliohack}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bibliohack}
+      POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD:?set in .env}
+      # El deploy tambien precarga el heap del catalogo (1,2 GB): cabe desde
+      # que shared_buffers son 6 GB; con 4 desalojaba el indice vectorial.
+      PREWARM_CATALOGUE_HEAP: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - bibliohack
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
 
 networks:
   # Pre-existing network shared with the cloudflared + wordpress containers.

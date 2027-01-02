@@ -16,17 +16,19 @@
 # for the crawler rebuild.
 set -eu
 
-# DOCKER and DC (with the hibernation overlay while `.hibernating` exists).
+# DOCKER, DC and ADMIN (with the hibernation overlay while `.hibernating` exists).
 . "$(dirname "$0")/compose.sh"
 ONLINE=bibliohack-migrate-online
 
-$DC exec -T api bibliohack ops migrate --phase blocking
+$ADMIN bibliohack ops migrate --phase blocking
+# The rights of the API's role on the tables those migrations created.
+$ADMIN bibliohack ops grant-api-access
 
 # Read the vector index back into the OS page cache: a backfill can push it
 # out, and then every new semantic search reads ~20k blocks from disk (5-50 s
 # after migration 0026). A failure only costs speed, so it doesn't fail the
 # deploy.
-$DC exec -T api bibliohack ops prewarm || echo "prewarm failed; semantic search is slow until the cache warms"
+$ADMIN bibliohack ops prewarm || echo "prewarm failed; semantic search is slow until the cache warms"
 
 if [ "$($DOCKER inspect -f '{{.State.Running}}' "$ONLINE" 2>/dev/null || echo false)" = "true" ]; then
   echo "online migrations from an earlier deploy are still running in $ONLINE; left alone."
@@ -34,7 +36,7 @@ if [ "$($DOCKER inspect -f '{{.State.Running}}' "$ONLINE" 2>/dev/null || echo fa
   exit 0
 fi
 $DOCKER rm -f "$ONLINE" >/dev/null 2>&1 || true
-$DC run -d --no-deps --name "$ONLINE" api bibliohack ops migrate --phase online
-# One-shot: never restarted, whatever the api service's restart policy says.
+$DC run -d --no-deps --name "$ONLINE" db-admin bibliohack ops migrate --phase online
+# One-shot: never restarted, whatever the service's restart policy says.
 $DOCKER update --restart=no "$ONLINE" >/dev/null
 echo "online migration phase started: docker logs -f $ONLINE"

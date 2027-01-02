@@ -45,17 +45,19 @@ of some 12 million snapshots (December 2026).
 Everything runs in Docker on one Synology NAS.
 
 - **Read and serve plane** (`docker-compose.prod.yml`): `postgres`, `redis`,
-  `api`, `import-worker`, `frontend`, `minio`. A green push to `main` deploys it.
+  `api`, `import-worker`, `frontend`. A green push to `main` deploys it.
 - **Crawl plane** (`docker-compose.crawler.yml`): one `crawler` container. It is
   kept apart so that its large image (a browser) can never block a deploy of the
   website, and its load can never slow a request. **CI does not deploy it**: see
   [Deployment](../operations/deployment.md#the-crawler-is-rebuilt-by-hand).
 
 A request from a visitor never triggers a call to the OPAC: the site only reads
-the mirror. Postgres and MinIO listen on the LAN address, never on the tunnel.
+the mirror. Postgres listens on the LAN address, never on the tunnel.
 
-`minio` is provisioned but unused: covers are served from a shared folder
-(see [Covers](catalogue-ingest.md#covers)).
+The API and the import worker connect to Postgres with a role of their own,
+`bibliohack_api`: it reads every table, writes only the tables about readers, and owns
+nothing. Migrations, the crawler and the backups use the owner. The policy is in
+`backend/src/bibliohack/ops/domain/database_access.py`.
 
 ## Bounded contexts
 
@@ -71,7 +73,7 @@ The backend is a modular monolith, hexagonal in each context, under
 | `identity` | Users, sessions, email and password tokens, data export and deletion |
 | `reading_history` | Imported shelves, import jobs, matching against the catalogue |
 | `recommendations` | Suggestions per user and the feedback on them |
-| `ops` | Migrations by phase, schema guard, health metrics, index prewarm |
+| `ops` | Migrations by phase, the API's database role, schema guard, health metrics, index prewarm |
 | `shared` | Settings, database session, logging, rate limiter, base types |
 | `interfaces` | Composition root: the FastAPI app and the `bibliohack` CLI |
 

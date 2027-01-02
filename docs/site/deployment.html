@@ -37,9 +37,13 @@ docker ───┘
 <li>Joins the private network with Tailscale, as a temporary node.</li>
 <li>Copies the code to <code>/volume1/docker/bibliohack</code> with <code>tar</code> over SSH (Synology
    blocks <code>rsync</code>).</li>
-<li>Runs <code>docker compose up -d --build</code> through <code>infra/deploy/compose.sh</code>, which
+<li>Builds the images and creates or corrects the
+   <a href="#the-apis-database-role">API's database role</a>. If that fails, the API that was
+   running stays.</li>
+<li>Runs <code>docker compose up -d</code>. Everything goes through <code>infra/deploy/compose.sh</code>, which
    respects <a href="hibernation.html">hibernation</a>.</li>
-<li>Runs <code>infra/deploy/migrate.sh</code>: migrations, then loading the hot data in memory.</li>
+<li>Runs <code>infra/deploy/migrate.sh</code>: migrations, the role's rights on the new tables, and
+   loading the hot data in memory.</li>
 <li>Asks for the home page, the catalogue (at least a million records) and a search, for
    up to six minutes. If they don't answer, the deploy fails.</li>
 </ol>
@@ -76,6 +80,20 @@ docker logs --tail 50 bibliohack-crawler
 </ol>
 <p>Before building again an index that appears as invalid, check
 <code>pg_stat_progress_create_index</code>: it may still be building.</p>
+<h2 id="the-apis-database-role">The API's database role</h2>
+<p>The API and the import worker connect as <code>bibliohack_api</code>, which can't create, change or
+delete tables, nor write to the catalogue. What needs the owner runs in <code>db-admin</code>, a
+container that starts on demand and exits:</p>
+<pre><code class="language-sh">cd /volume1/docker/bibliohack &amp;&amp; . infra/deploy/compose.sh
+$ADMIN bibliohack ops grant-api-access     # safe to repeat
+</code></pre>
+<ul>
+<li><strong>A new table about readers goes in <code>API_ACCESS</code></strong>
+  (<code>backend/src/bibliohack/ops/domain/database_access.py</code>), or the API can't write to it.
+  A test fails until it does. Other new tables can be read without doing anything.</li>
+<li>To change the password, edit <code>POSTGRES_API_PASSWORD</code> in <code>.env</code>, run the command above
+  and then <code>$DC up -d</code>.</li>
+</ul>
 <h2 id="routes">Routes</h2>
 <p>The Cloudflare Tunnel is managed from Cloudflare's dashboard; there is no file on the
 NAS. In order:</p>
@@ -114,13 +132,18 @@ After editing it, recreate the container. Every setting, with its default, is in
 </thead>
 <tbody>
 <tr>
-<td><code>POSTGRES_PASSWORD</code>, <code>MINIO_ROOT_USER</code>, <code>MINIO_ROOT_PASSWORD</code></td>
-<td>Storage</td>
+<td><code>POSTGRES_PASSWORD</code></td>
+<td>The owner of the database: migrations, crawler</td>
+<td>The stack doesn't start</td>
+</tr>
+<tr>
+<td><code>POSTGRES_API_PASSWORD</code></td>
+<td>The API's role. 16 or more letters, digits, <code>-</code> or <code>_</code></td>
 <td>The stack doesn't start</td>
 </tr>
 <tr>
 <td><code>NAS_BIND_IP</code></td>
-<td>LAN address for Postgres and MinIO. Must be the NAS's current one</td>
+<td>LAN address for Postgres. Must be the NAS's current one</td>
 <td>The stack doesn't start</td>
 </tr>
 <tr>

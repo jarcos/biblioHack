@@ -135,11 +135,9 @@ else
 fi
 
 # ── 6. park ───────────────────────────────────────────────────────
-step 6 "park — import-worker and minio (nothing reads them while paused)"
-for c in bibliohack-import-worker bibliohack-minio; do
-  run $DOCKER update --restart=no "$c"
-  run $DOCKER stop "$c"
-done
+step 6 "park — import-worker (nothing reads it while paused)"
+run $DOCKER update --restart=no bibliohack-import-worker
+run $DOCKER stop bibliohack-import-worker
 
 # ── 7. apply ──────────────────────────────────────────────────────
 step 7 "apply — marker + overlay: smaller Postgres, frozen API, no paid calls"

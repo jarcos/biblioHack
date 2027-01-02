@@ -61,16 +61,18 @@ of some 12 million snapshots (December 2026).</p>
 <p>Everything runs in Docker on one Synology NAS.</p>
 <ul>
 <li><strong>Read and serve plane</strong> (<code>docker-compose.prod.yml</code>): <code>postgres</code>, <code>redis</code>,
-  <code>api</code>, <code>import-worker</code>, <code>frontend</code>, <code>minio</code>. A green push to <code>main</code> deploys it.</li>
+  <code>api</code>, <code>import-worker</code>, <code>frontend</code>. A green push to <code>main</code> deploys it.</li>
 <li><strong>Crawl plane</strong> (<code>docker-compose.crawler.yml</code>): one <code>crawler</code> container. It is
   kept apart so that its large image (a browser) can never block a deploy of the
   website, and its load can never slow a request. <strong>CI does not deploy it</strong>: see
   <a href="deployment.html#the-crawler-is-rebuilt-by-hand">Deployment</a>.</li>
 </ul>
 <p>A request from a visitor never triggers a call to the OPAC: the site only reads
-the mirror. Postgres and MinIO listen on the LAN address, never on the tunnel.</p>
-<p><code>minio</code> is provisioned but unused: covers are served from a shared folder
-(see <a href="catalogue-ingest.html#covers">Covers</a>).</p>
+the mirror. Postgres listens on the LAN address, never on the tunnel.</p>
+<p>The API and the import worker connect to Postgres with a role of their own,
+<code>bibliohack_api</code>: it reads every table, writes only the tables about readers, and owns
+nothing. Migrations, the crawler and the backups use the owner. The policy is in
+<code>backend/src/bibliohack/ops/domain/database_access.py</code>.</p>
 <h2 id="bounded-contexts">Bounded contexts</h2>
 <p>The backend is a modular monolith, hexagonal in each context, under
 <code>backend/src/bibliohack/</code>.</p>
@@ -112,7 +114,7 @@ the mirror. Postgres and MinIO listen on the LAN address, never on the tunnel.</
 </tr>
 <tr>
 <td><code>ops</code></td>
-<td>Migrations by phase, schema guard, health metrics, index prewarm</td>
+<td>Migrations by phase, the API's database role, schema guard, health metrics, index prewarm</td>
 </tr>
 <tr>
 <td><code>shared</code></td>

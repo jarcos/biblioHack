@@ -20,10 +20,14 @@ The `deploy` job:
 1. Joins the private network with Tailscale, as a temporary node.
 2. Copies the code to `/volume1/docker/bibliohack` with `tar` over SSH (Synology
    blocks `rsync`).
-3. Runs `docker compose up -d --build` through `infra/deploy/compose.sh`, which
+3. Builds the images and creates or corrects the
+   [API's database role](#the-apis-database-role). If that fails, the API that was
+   running stays.
+4. Runs `docker compose up -d`. Everything goes through `infra/deploy/compose.sh`, which
    respects [hibernation](hibernation.md).
-4. Runs `infra/deploy/migrate.sh`: migrations, then loading the hot data in memory.
-5. Asks for the home page, the catalogue (at least a million records) and a search, for
+5. Runs `infra/deploy/migrate.sh`: migrations, the role's rights on the new tables, and
+   loading the hot data in memory.
+6. Asks for the home page, the catalogue (at least a million records) and a search, for
    up to six minutes. If they don't answer, the deploy fails.
 
 The site may return errors for a few minutes. **A green CI is not a green deploy**:
@@ -66,6 +70,23 @@ docker logs --tail 50 bibliohack-crawler
 Before building again an index that appears as invalid, check
 `pg_stat_progress_create_index`: it may still be building.
 
+## The API's database role
+
+The API and the import worker connect as `bibliohack_api`, which can't create, change or
+delete tables, nor write to the catalogue. What needs the owner runs in `db-admin`, a
+container that starts on demand and exits:
+
+```sh
+cd /volume1/docker/bibliohack && . infra/deploy/compose.sh
+$ADMIN bibliohack ops grant-api-access     # safe to repeat
+```
+
+- **A new table about readers goes in `API_ACCESS`**
+  (`backend/src/bibliohack/ops/domain/database_access.py`), or the API can't write to it.
+  A test fails until it does. Other new tables can be read without doing anything.
+- To change the password, edit `POSTGRES_API_PASSWORD` in `.env`, run the command above
+  and then `$DC up -d`.
+
 ## Routes
 
 The Cloudflare Tunnel is managed from Cloudflare's dashboard; there is no file on the
@@ -88,8 +109,9 @@ After editing it, recreate the container. Every setting, with its default, is in
 
 | Variable | For | If missing |
 | --- | --- | --- |
-| `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | Storage | The stack doesn't start |
-| `NAS_BIND_IP` | LAN address for Postgres and MinIO. Must be the NAS's current one | The stack doesn't start |
+| `POSTGRES_PASSWORD` | The owner of the database: migrations, crawler | The stack doesn't start |
+| `POSTGRES_API_PASSWORD` | The API's role. 16 or more letters, digits, `-` or `_` | The stack doesn't start |
+| `NAS_BIND_IP` | LAN address for Postgres. Must be the NAS's current one | The stack doesn't start |
 | `OPENROUTER_API_KEY` | Embeddings, query rewriting, reasons, new readers | Keyword search only, no reasons |
 | `EMBEDDING_PROVIDER`, `HUGGINGFACE_API_TOKEN` | Another embedding provider | OpenRouter |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | Account emails | Emails are only logged |

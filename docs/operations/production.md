@@ -3,8 +3,9 @@ title: "biblioHack — Production runbook"
 h1: "Production runbook"
 tagline: "Is it working, what watches it, and what to do when it isn't"
 ---
-Anything on the NAS, even a read, needs José's explicit go-ahead. The database user
-owns the database, so nothing prevents an accidental write: only `SELECT`.
+Anything on the NAS, even a read, needs José's explicit go-ahead. `psql` there
+connects as the owner of the database, so nothing prevents an accidental write: only
+`SELECT`.
 
 ## Is it working?
 
@@ -100,8 +101,9 @@ variables are set, in production. The crawler and the import worker are not trac
 4. Expect 503 errors for about five minutes while the caches fill. Count the rows.
 
 **Search is slow.** Look at `Server-Timing`. If `db` dominates, the hot data has left
-the memory (a restart, a heavy job): `docker exec bibliohack-api bibliohack ops prewarm`.
-If `embed` or `rewrite` do, it is the provider.
+the memory (a restart, a heavy job). In `/volume1/docker/bibliohack`, load it again:
+`. infra/deploy/compose.sh && $ADMIN bibliohack ops prewarm`. If `embed` or `rewrite` do,
+it is the provider.
 
 **The crawler fails.**
 
@@ -204,4 +206,6 @@ database, never over the live one.
 
 5. Count the rows, not the tables, and the indexes too; none may be invalid
    (`select count(*) from pg_index where not indisvalid`).
-6. After a rehearsal, delete the container: `docker rm -f -v bibliohack-restore`.
+6. Before the API uses a restored database, create its role again:
+   [`ops grant-api-access`](deployment.md#the-apis-database-role). Roles are not in the dump.
+7. After a rehearsal, delete the container: `docker rm -f -v bibliohack-restore`.

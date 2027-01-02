@@ -28,7 +28,6 @@ Running either one is José's decision, every time.
 | `bibliohack-redis` | kept (sessions) | 128 MB → 96 MB |
 | `bibliohack-crawler` | stopped | 4 GB → none |
 | `bibliohack-import-worker` | stopped | 512 MB → none |
-| `bibliohack-minio` | stopped | 1 GB → none |
 | Prometheus, Grafana, Alertmanager | shared with other projects: left running, `Biblio*` alerts silenced | no change |
 
 Measured on 2026-12-18: CPU of our containers −95 %, memory −74 % (6.6 → 1.7 GB).
@@ -75,7 +74,7 @@ Order, as the script runs it (each is a `STEP n:` line):
 5. **silence** — `amtool silence add 'alertname=~Biblio.*'` (8760 h) in the
    `alertmanager` container; skipped if one exists. If your container has another
    name: `ALERTMANAGER_CONTAINER=… make hibernate`, or do it in the Alertmanager UI.
-6. **park** — `import-worker` and `minio`: restart `no`, stopped.
+6. **park** — `import-worker`: restart `no`, stopped.
 7. **apply** — writes `.hibernating` (the date) and runs
    `docker compose -f docker-compose.prod.yml -f docker-compose.hibernate.yml up -d --no-build --no-deps postgres redis api frontend`.
    This **recreates Postgres**: 1–2 minutes of downtime while it flushes buffers
@@ -102,7 +101,7 @@ docker exec bibliohack-postgres psql -U bibliohack -tAc "select count(*) from pg
 ## 4. Wake up (`make wake`)
 
 1. **restore** — removes `.hibernating`; `docker compose -f docker-compose.prod.yml up -d --no-build …`
-   brings Postgres back to 6 GB, the API unfrozen, minio and the import worker
+   brings Postgres back to 6 GB, the API unfrozen and the import worker
    up. No rebuild: it uses the images already on the NAS.
 2. **schema** — `bibliohack ops check-schema` must print `schema OK: database and image both at <rev>`.
    Exit 3 means drift: the script remembers it and rebuilds the crawler in step 5.

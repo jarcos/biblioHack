@@ -53,7 +53,7 @@ else
   unset FROZEN_SINCE
 fi
 # The api is built from the image already on the NAS; a wake does not rebuild.
-run $DCP up -d --no-build postgres redis api frontend minio import-worker
+run $DCP up -d --no-build postgres redis api frontend import-worker
 if [ "$DRY" -eq 1 ]; then
   say "+ wait for $PG healthy and the api /healthz"
 else
@@ -82,7 +82,7 @@ run sh infra/deploy/migrate.sh
 
 # ── 4. warm ───────────────────────────────────────────────────────
 step 4 "warm — prewarm the 6 GB hot set and the facet cubes before any crawl job runs"
-run $DOCKER exec bibliohack-api bibliohack ops prewarm
+run $DCP run --rm -T db-admin bibliohack ops prewarm
 if [ "$DRY" -eq 1 ]; then
   say "+ sleep $WARMUP   # api start-up cube warm-up; first requests are slow (12 s) on a cold process"
 else

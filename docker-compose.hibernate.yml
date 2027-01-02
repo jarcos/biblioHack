@@ -11,7 +11,7 @@
 # What it does: keeps Postgres + redis + api + frontend, with the least memory
 # that still serves browse / keyword search / the book page; takes the paid
 # OpenRouter paths out of the API; tells the web the data is frozen; and parks
-# minio and the import worker (nothing reads them while paused).
+# the import worker (nothing reads it while paused).
 #
 # CPU: `cpuset`, never `cpus:` — the NAS's 4.4 kernel has no CFS quota, so
 # `cpus:` fails at container create ("NanoCPUs can not be set").
@@ -67,7 +67,8 @@ services:
     profiles: ["hibernated-off"]
     restart: "no"
     mem_limit: 256m
-  minio:
-    profiles: ["hibernated-off"]
+  # Not parked but on demand, also while frozen: a deploy still migrates.
+  db-admin:
+    profiles: ["admin"]
     restart: "no"
     mem_limit: 512m

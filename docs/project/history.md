@@ -30,6 +30,8 @@ One line each. The detail is in the commits; outages are in
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | The API and the import worker use a database role that owns nothing and writes only readers' data |
+| 2027-01-02 | MinIO removed: nothing used it |
 | 2027-01-02 | Full restore rehearsed from the copy in Cloudflare R2; the procedure is in the runbook |
 | 2027-01-01 | Nightly copies resumed after the hibernation; the copy outside the NAS goes to Cloudflare R2, weekly |
 | 2027-01-01 | Drawn covers fit the title whole at every size, from the search results to the record page |

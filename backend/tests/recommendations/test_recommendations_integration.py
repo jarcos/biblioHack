@@ -38,6 +38,7 @@ from bibliohack.catalog.infrastructure.postgres.embedding_repository import (
 from bibliohack.catalog.infrastructure.postgres.models import BibliographicRecordModel
 from bibliohack.identity.domain.user import Email, PasswordHash, User
 from bibliohack.identity.infrastructure.postgres.user_repository import PostgresUserRepository
+from bibliohack.ops.domain.database_access import API_ACCESS
 from bibliohack.reading_history.application.ports import ShelfEntryData
 from bibliohack.reading_history.domain.shelf import MatchVia, Shelf
 from bibliohack.reading_history.infrastructure.postgres.shelf_repository import (
@@ -52,6 +53,7 @@ from bibliohack.recommendations.infrastructure.postgres.recommendation_repositor
     PostgresRecommendationRepository,
     PostgresShelfTasteReader,
 )
+from tests.api_role import grant_api_access
 
 pytestmark = pytest.mark.integration
 
@@ -93,6 +95,7 @@ async def applied_db(postgres_container: PostgresContainer) -> AsyncIterator[str
 
     get_settings.cache_clear()
     command.upgrade(alembic_cfg, "head")
+    await grant_api_access(async_url)
     yield async_url
 
 
@@ -488,3 +491,21 @@ async def test_nearby_only_finds_the_few_books_of_a_tiny_library(
     )
 
     assert [c.record_id for c in batch.candidates] == [str(here)]
+
+
+async def test_the_api_role_can_recommend_and_take_feedback(session: AsyncSession) -> None:
+    """Everything a request for recommendations does, with the rights it has in production."""
+    anchor = await _seed_record(session, 1, "El anclado", _vector(a0=1.0))
+    near = await _seed_record(session, 2, "El cercano", _vector(a0=0.9, a1=0.1))
+    user_id = await _seed_reader_with_shelf(session, [anchor])
+    await session.execute(text(f"SET LOCAL ROLE {API_ACCESS.role}"))
+
+    batch = await PostgresCandidateRetriever(session).retrieve(user_id, limit=10)
+    books = (Recommendation(record_id=str(near), score=0.9, rationale="Te irá bien."),)
+    repo = PostgresRecommendationRepository(session)
+    await repo.replace(user_id, "fp-1", books)
+    await repo.replace(user_id, "fp-2", books)  # deletes the first batch
+    await PostgresFeedbackStore(session).record(user_id, str(near), FeedbackSignal.DISLIKE)
+
+    assert [c.record_id for c in batch.candidates] == [str(near)]
+    assert await repo.get_cached(user_id, "fp-2") is not None

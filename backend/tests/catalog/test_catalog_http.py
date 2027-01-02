@@ -52,6 +52,7 @@ from bibliohack.interfaces.http.dependencies import (
     get_scoped_facets,
     get_session,
 )
+from tests.api_role import as_api, grant_api_access
 from tests.shared.fakes import AllowAllRateLimiter
 
 pytestmark = pytest.mark.integration
@@ -93,6 +94,7 @@ async def applied_db(postgres_container: PostgresContainer) -> AsyncIterator[str
     _engine_factory_pair.cache_clear()
 
     command.upgrade(alembic_cfg, "head")
+    await grant_api_access(async_url)
     yield async_url
 
 
@@ -182,7 +184,7 @@ async def client(applied_db: str, seeded_session: AsyncSession) -> AsyncIterator
     app = create_app()
 
     # Per-test engine — bound to the current event loop, disposed at teardown.
-    engine = create_async_engine(applied_db, future=True)
+    engine = create_async_engine(as_api(applied_db), future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _override_get_session() -> AsyncIterator[AsyncSession]:
@@ -501,7 +503,7 @@ async def semantic_client(applied_db: str, embedded: None) -> AsyncIterator[Asyn
     """Like `client`, but also overrides the embedder with a fake whose query
     vector points at axis 0 (closest to record 1, then 2, then 3)."""
     app = create_app()
-    engine = create_async_engine(applied_db, future=True)
+    engine = create_async_engine(as_api(applied_db), future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _override_get_session() -> AsyncIterator[AsyncSession]:

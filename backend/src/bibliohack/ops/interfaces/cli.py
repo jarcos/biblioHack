@@ -4,6 +4,7 @@ bibliohack ops check-schema                         # exit 3 on schema drift
 bibliohack ops health-metrics --out /textfile/bibliohack.prom
 bibliohack ops migrate --phase blocking|online      # the deploy's two migration phases
 bibliohack ops prewarm                              # read the hot indexes into memory
+bibliohack ops grant-api-access                     # the API's database role, as the owner
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import typer
 
 from bibliohack.ops.application.use_cases.apply_migrations import ApplyMigrations
 from bibliohack.ops.application.use_cases.check_schema_revision import CheckSchemaRevision
+from bibliohack.ops.application.use_cases.grant_api_access import GrantApiAccess
 from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
     TABLES_WITH_HOT_TOAST_INDEX,
     PrewarmHotIndexes,
@@ -24,6 +26,7 @@ from bibliohack.ops.application.use_cases.prewarm_hot_indexes import (
 from bibliohack.ops.application.use_cases.publish_health_metrics import PublishHealthMetrics
 from bibliohack.ops.domain.migration_plan import MigrationPhase  # noqa: TC001 (typer reads it)
 from bibliohack.ops.infrastructure.alembic_migrator import AlembicMigrator
+from bibliohack.ops.infrastructure.postgres_access_granter import PostgresAccessGranter
 from bibliohack.ops.infrastructure.postgres_health_reader import PostgresHealthReader
 from bibliohack.ops.infrastructure.postgres_prewarmer import PostgresPrewarmer
 from bibliohack.ops.infrastructure.textfile import TextfileMetricsFile
@@ -33,6 +36,7 @@ from bibliohack.shared.infrastructure.settings import get_settings
 
 if TYPE_CHECKING:
     from bibliohack.ops.application.use_cases.check_schema_revision import SchemaCheck
+    from bibliohack.ops.application.use_cases.grant_api_access import GrantReport
     from bibliohack.ops.application.use_cases.prewarm_hot_indexes import PrewarmReport
     from bibliohack.ops.domain.health import CrawlerHealth
 
@@ -123,3 +127,30 @@ async def _prewarm() -> PrewarmReport:
             relations=relations,
             toast_indexes_of=TABLES_WITH_HOT_TOAST_INDEX,
         ).execute()
+
+
+@ops_app.command("grant-api-access")
+def grant_api_access(
+    password: str = typer.Option(
+        "",
+        envvar="POSTGRES_API_PASSWORD",
+        show_default=False,
+        help="The role's password. Pass it in the environment, not as an argument.",
+    ),
+) -> None:
+    """Create or correct the role the API connects with. Needs the owner's credentials.
+
+    To change the password, edit POSTGRES_API_PASSWORD and run this again.
+    """
+    try:
+        report = asyncio.run(_grant_api_access(password))
+    except ValueError as error:
+        typer.echo(typer.style(str(error), fg=typer.colors.RED), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(report.message)
+
+
+async def _grant_api_access(password: str) -> GrantReport:
+    async with transactional_session() as session:
+        granter = PostgresAccessGranter(await session.connection())
+        return await GrantApiAccess(granter).execute(password)

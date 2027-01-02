@@ -30,6 +30,7 @@ from bibliohack.identity.infrastructure.postgres.user_repository import Postgres
 from bibliohack.identity.interfaces.http.dependencies import get_current_user
 from bibliohack.interfaces.http.app import create_app
 from bibliohack.interfaces.http.dependencies import get_tx_session
+from tests.api_role import as_api, grant_api_access
 
 pytestmark = pytest.mark.integration
 
@@ -64,6 +65,7 @@ async def applied_db(postgres_container: PostgresContainer) -> AsyncIterator[str
 
     _engine_factory_pair.cache_clear()
     command.upgrade(alembic_cfg, "head")
+    await grant_api_access(async_url)
     yield async_url
 
 
@@ -91,8 +93,11 @@ async def client(applied_db: str) -> AsyncIterator[AsyncClient]:
 
     app = create_app()
 
+    api_engine = create_async_engine(as_api(applied_db), future=True)
+    api_factory = async_sessionmaker(api_engine, expire_on_commit=False)
+
     async def _override_tx_session() -> AsyncIterator[AsyncSession]:
-        async with factory() as session, session.begin():
+        async with api_factory() as session, session.begin():
             yield session
 
     app.dependency_overrides[get_tx_session] = _override_tx_session
@@ -101,6 +106,7 @@ async def client(applied_db: str) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
     app.dependency_overrides.clear()
+    await api_engine.dispose()
     await engine.dispose()
 
 

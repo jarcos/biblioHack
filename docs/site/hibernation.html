@@ -75,11 +75,6 @@ Running either one is José's decision, every time.</p>
 <td>512 MB → none</td>
 </tr>
 <tr>
-<td><code>bibliohack-minio</code></td>
-<td>stopped</td>
-<td>1 GB → none</td>
-</tr>
-<tr>
 <td>Prometheus, Grafana, Alertmanager</td>
 <td>shared with other projects: left running, <code>Biblio*</code> alerts silenced</td>
 <td>no change</td>
@@ -127,7 +122,7 @@ silenced: with the alerts off, they are the only ones that would notice an outag
 <li><strong>silence</strong> — <code>amtool silence add 'alertname=~Biblio.*'</code> (8760 h) in the
    <code>alertmanager</code> container; skipped if one exists. If your container has another
    name: <code>ALERTMANAGER_CONTAINER=… make hibernate</code>, or do it in the Alertmanager UI.</li>
-<li><strong>park</strong> — <code>import-worker</code> and <code>minio</code>: restart <code>no</code>, stopped.</li>
+<li><strong>park</strong> — <code>import-worker</code>: restart <code>no</code>, stopped.</li>
 <li><strong>apply</strong> — writes <code>.hibernating</code> (the date) and runs
    <code>docker compose -f docker-compose.prod.yml -f docker-compose.hibernate.yml up -d --no-build --no-deps postgres redis api frontend</code>.
    This <strong>recreates Postgres</strong>: 1–2 minutes of downtime while it flushes buffers
@@ -150,7 +145,7 @@ docker exec bibliohack-postgres psql -U bibliohack -tAc &quot;select count(*) fr
 <h2 id="4-wake-up-make-wake">4. Wake up (<code>make wake</code>)</h2>
 <ol>
 <li><strong>restore</strong> — removes <code>.hibernating</code>; <code>docker compose -f docker-compose.prod.yml up -d --no-build …</code>
-   brings Postgres back to 6 GB, the API unfrozen, minio and the import worker
+   brings Postgres back to 6 GB, the API unfrozen and the import worker
    up. No rebuild: it uses the images already on the NAS.</li>
 <li><strong>schema</strong> — <code>bibliohack ops check-schema</code> must print <code>schema OK: database and image both at &lt;rev&gt;</code>.
    Exit 3 means drift: the script remembers it and rebuilds the crawler in step 5.</li>

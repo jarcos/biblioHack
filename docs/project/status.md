@@ -35,10 +35,6 @@ planned milestones up to the full crawl are done.
 
 From the architecture review of 2027-01-01:
 
-- **Remove MinIO.** Nothing uses it, and it takes up to 1 GB of memory and two open ports
-  on the LAN.
-- **A database user for the API without ownership.** The API, the crawler and the
-  migrations share the owner, so a flaw in the API could drop tables.
 - **Password hashing off the event loop.** The API is one process, and each login stops it
   while the hash is computed. Worth doing once there are readers.
 

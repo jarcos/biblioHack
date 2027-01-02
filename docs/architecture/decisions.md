@@ -35,6 +35,8 @@ limit of one request per second.
 | Sessions in Redis, not JWT | They can be revoked |
 | Imports in a worker | A large CSV would block requests |
 | Self-hosted on the NAS, behind a tunnel | No cost and no open ports |
+| The API doesn't own the database | A flaw in what readers reach can't drop a table or change the catalogue (2027-01-02) |
+| Covers in a shared folder, no object store | MinIO was installed for them and never used (removed 2027-01-02) |
 
 ## Embeddings and LLM
 

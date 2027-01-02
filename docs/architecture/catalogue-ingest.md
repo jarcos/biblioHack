@@ -129,7 +129,7 @@ Covers are resolved by a job, never while reading the OPAC or serving a page.
 - Images are converted to WebP and named by their SHA-256, so equal covers are
   stored once and the address can be cached for ever.
 - They live in a folder shared with the API, which mounts it read-only. Another
-  store (MinIO, S3) would be a new adapter of the `CoverStore` port.
+  store (S3) would be a new adapter of the `CoverStore` port.
 - Each cover keeps its source and licence, so one source can be removed.
 - **The code stores Google Books images**, while the original decision was to
   link to them and never keep a copy. It is an open point in

@@ -103,6 +103,8 @@ The stories are in `docs/operations/incidents.md`.
 - Alert rules are installed by hand. Run `make monitoring-check` first.
 
 **Migrations and the crawler**
+- A new table about readers goes in `API_ACCESS` (`ops/domain/database_access.py`): the API
+  is not the owner and can't write to it otherwise.
 - Every schema change has an Alembic revision and changes `EXPECTED_SCHEMA_REVISION` in
   the same commit.
 - **CI never rebuilds the crawler. Rebuild it after every migration**, or its jobs
